@@ -4079,7 +4079,11 @@ function renderHourlyChart(){
 function renderHome(){
   setHeader("ภาพรวมวันนี้", "");
 
-  const total = todayTotal();
+  // ใบจองที่ส่งของ/ปิดวันนี้: มัดจำ + เงินคงค้าง นับเป็นยอดขายของวันนี้ (เหมือนรายงานรายวัน)
+  let resvMoney = null;
+  try { resvMoney = window.eaReservationMoney?.() || null; } catch (e) { resvMoney = null; }
+  const resvSales = resvMoney ? Number(resvMoney.sales || 0) : 0;
+  const total = todayTotal() + resvSales;
   const daySales = todaySales();
   const bills = daySales.length;
   const todayStats = getTodayItemStats();
@@ -4092,9 +4096,9 @@ function renderHome(){
 
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
-  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
-  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
-  const avgBill = bills > 0 ? Math.round(total / bills) : 0;
+  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayCash || 0) : 0);
+  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayQr || 0) : 0);
+  const avgBill = bills > 0 ? Math.round((total - resvSales) / bills) : 0;
 
   const totalPay = (cashTotal + qrTotal) || 1;
   const cashPct = (cashTotal === 0 && qrTotal === 0) ? 50 : Math.round((cashTotal / totalPay) * 100);
@@ -4311,6 +4315,7 @@ function renderHome(){
                 <span class="tdd-stat-pill">${units} ชิ้น</span>
               </div>
             </div>
+            ${resvSales ? `<div class="tdd-resv-note">📌 รวมใบจองส่งของวันนี้ ฿${money(resvSales)}</div>` : ""}
 
             <div class="tdd-sales-sub-metrics">
               <div class="tdd-avg-metric">
@@ -13581,6 +13586,9 @@ function markAuditCounted(pid, ts){
 }
 function markAuditSysSeen(p){ /* (เดิมใช้เทียบสต็อก) ไม่ใช้แล้ว */ }
 
+// ใบจองเปลี่ยน (ส่งของ/ยกเลิก) → หน้าภาพรวมวันนี้อัปเดตยอดทันที
+window.addEventListener("ea:reservations-changed", () => { if(state.page === "home" && !document.querySelector("dialog[open]")) renderHome(); });
+
 // หน้าตรวจนับเปิดอยู่ + มีข้อมูลขายใหม่ → อัปเดตยอดนับทันที (ถ้าไม่ได้พิมพ์อยู่)
 window.addEventListener("ea:data-refreshed", () => {
   if(state.page !== "audit" || !state.auditCounts) return;
@@ -20385,11 +20393,18 @@ function a4ThaiDateTime(d){
 
 function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
   const shopName = state.settings.shopName || "EA Fair Sale";
+  // ใบจองที่ส่งของ/ปิดในวันนั้น (ไม่ได้เปิดบิลขาย) → ลงเป็นรายการขายของวันนั้น
+  let resvRows = [];
+  try { resvRows = window.eaReservationSaleRows?.(targetDate) || []; } catch (e) { resvRows = []; }
+  if (resvRows.length) {
+    daySaleItems = [...daySaleItems, ...resvRows.map(r => ({ product_id: r.pid || null, product_name: r.name, qty: r.qty, unit_price: r.price, original_price: r.price, line_total: r.amount, unit: r.unit || "ชิ้น", price_note: r.note }))];
+  }
+  const resvRevenue = resvRows.reduce((a, r) => a + Number(r.amount || 0), 0);
   const dayOfWeek = getThaiDayOfWeek(targetDate);
   const nowStr = new Date().toLocaleString("th-TH");
 
   // Calculations
-  const totalRevenue = daySales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
+  const totalRevenue = daySales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + resvRevenue;
   const totalBills = daySales.length;
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");

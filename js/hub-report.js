@@ -708,7 +708,7 @@
       const lineSum = items.reduce((a, i) => a + Number(i.qty || 0) * Number(i.unit_price || 0), 0);
       const note = `ใบจอง ${r.res_no} ${r.customer_name}`;
       if (items.length && Math.abs(lineSum - amt) < 0.01) {
-        items.forEach(i => rows.push({ name: i.name, price: Number(i.unit_price || 0), qty: Number(i.qty || 0), unit: i.unit || '', amount: Number(i.qty || 0) * Number(i.unit_price || 0), note, weights: [] }));
+        items.forEach(i => rows.push({ pid: i.product_id || null, name: i.name, price: Number(i.unit_price || 0), qty: Number(i.qty || 0), unit: i.unit || '', amount: Number(i.qty || 0) * Number(i.unit_price || 0), note, weights: [] }));
       } else {
         rows.push({ name: items.map(i => `${i.name} ${fmtQty(Number(i.qty))} ${i.unit || ''}`.trim()).join(' + ') || 'สินค้าสั่งจอง', price: amt, qty: 1, unit: 'ชุด', amount: amt, note: `${note} ราคาตกลง`, weights: [] });
       }
@@ -1257,6 +1257,7 @@
     hubRestockImageCanvas: () => drawRestockImage(restockList()),
     printDailyReport,
     copyDailyReportText,
+    eaReservationSaleRows: (date) => { const m = window.eaReservationMoney?.(date); return m ? resvSaleRows(m) : []; },
     openSalesImage, setSalesImgOpt, shareSalesImage, downloadSalesImage, copySalesImage,
     hubSalesImageCanvas: (opt) => drawSalesImage(reportData(), { items: false, pay: false, ...(opt || {}) }, salesLogo),
     printCashSummary,

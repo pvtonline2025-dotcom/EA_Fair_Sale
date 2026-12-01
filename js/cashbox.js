@@ -84,7 +84,9 @@
     const depRefund = r2(closed.reduce((a, r) => a + (r.refund_method === 'cash' ? Number(r.refund_amount || 0) : 0), 0));
     const depIn = r2(depMoved - depRefund);
     const expected = r2(b.float + cashTotal + finCash + depIn + adjIn - adjOut);
-    return { b, cash, qr, cashTotal, qrTotal, adjIn, adjOut, depCash, finCash, refCash, depMoved, depRefund, depIn, closedCount: closed.filter(r => cashDep(r) > 0).length, rm, expected, bills: sales.length };
+    // โอน/QR ของใบจองที่ส่งของ/ปิดวันนี้ (มัดจำโอน + เงินคงค้างที่โอน − คืนเงินโอน)
+    const resvQr = rm ? r2(Number(rm.todayQr || 0)) : 0;
+    return { b, cash, qr, cashTotal, qrTotal, resvQr, qrAll: r2(qrTotal + resvQr), adjIn, adjOut, depCash, finCash, refCash, depMoved, depRefund, depIn, closedCount: closed.filter(r => cashDep(r) > 0).length, rm, expected, bills: sales.length };
   }
 
   // ---------- หน้าจอ ----------
@@ -150,7 +152,7 @@
             ${sum.adjIn ? `<div class="cbx-line"><span>+ เติมเงินเข้า</span><b>฿${money(sum.adjIn)}</b></div>` : ''}
             ${sum.adjOut ? `<div class="cbx-line"><span>− นำเงินออก</span><b>฿${money(sum.adjOut)}</b></div>` : ''}
             <div class="cbx-expected"><span>ควรมีในกล่อง</span><strong>฿${money(sum.expected)}</strong></div>
-            <div class="cbx-line cbx-muted"><span>โอน/QR (ไม่อยู่ในกล่อง) <small>${sum.qr.length} บิล</small></span><span>฿${money(sum.qrTotal)}</span></div>
+            <div class="cbx-line cbx-muted"><span>โอน/QR (ไม่อยู่ในกล่อง) <small>${sum.qr.length} บิล${sum.resvQr ? ` + ใบจอง ฿${money(sum.resvQr)}` : ''}</small></span><span>฿${money(sum.qrAll)}</span></div>
             <button type="button" class="cbx-btn cbx-btn-main" onclick="openCashCount()">🧮 นับเงินตรวจ</button>
             <div class="cbx-btn-row">
               <button type="button" class="cbx-btn" onclick="cashboxAdjust(-1)">นำเงินออก</button>

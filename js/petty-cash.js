@@ -36,14 +36,22 @@
   function list() {
     const s = st(); if (!s) return [];
     if (!Array.isArray(s.expenses)) s.expenses = [];
+    // กันข้อมูลหาย: ถ้าในหน่วยความจำว่าง แต่มีสำรองในเครื่อง → ดึงกลับมา
+    if (!s.expenses.length) {
+      try { const bk = JSON.parse(localStorage.getItem('ea_petty_cash') || '[]'); if (Array.isArray(bk) && bk.length) s.expenses = bk; } catch (_) {}
+    }
     return s.expenses;
+  }
+  function persist() {
+    window.saveLocalState?.();
+    try { localStorage.setItem('ea_petty_cash', JSON.stringify(st()?.expenses || [])); } catch (_) {}
   }
   // ลบข้อมูลตัวอย่างของระบบเดิม (ค่าเช่าบูธ/ข้าวกล่อง/ค่าน้ำมัน ที่แอปใส่ให้เอง)
   function dropDemo() {
     const s = st(); if (!s || !Array.isArray(s.expenses)) return;
     const n = s.expenses.length;
     s.expenses = s.expenses.filter(e => !(/^exp-[123]$/.test(String(e.id)) && !e.kind));
-    if (s.expenses.length !== n) window.saveLocalState?.();
+    if (s.expenses.length !== n) persist();
   }
   function sorted() {
     return list().slice().sort((a, b) => `${a.expense_date} ${a.expense_time || ''} ${a.created_at || ''}`.localeCompare(`${b.expense_date} ${b.expense_time || ''} ${b.created_at || ''}`));
@@ -204,7 +212,7 @@
     const arr = list();
     if (form.id) { const i = arr.findIndex(e => e.id === form.id); if (i >= 0) arr[i] = { ...arr[i], ...rec, updated_at: new Date().toISOString() }; }
     else arr.unshift({ id: 'ptc-' + Date.now().toString(36), ...rec, created_at: new Date().toISOString() });
-    window.saveLocalState?.();
+    persist();
     $('ptcDialog')?.close();
     toast(`${form.kind === 'in' ? '💰 รับเงินสำรอง' : form.kind === 'return' ? '↩️ คืนเงินสำรอง' : '✅ บันทึกค่าใช้จ่าย'} ฿${money(amount)}`);
     form = null;
@@ -215,9 +223,9 @@
     const s = st(); const e = list().find(x => x.id === id); if (!e) return;
     if (!window.confirm(`ลบรายการ "${e.title}" ฿${money(e.amount)} ?`)) return;
     s.expenses = list().filter(x => x.id !== id);
-    window.saveLocalState?.(); render();
+    persist(); render();
   }
-  function ptcToggleBill(id) { const e = list().find(x => x.id === id); if (!e) return; e.has_receipt = !e.has_receipt; window.saveLocalState?.(); render(); }
+  function ptcToggleBill(id) { const e = list().find(x => x.id === id); if (!e) return; e.has_receipt = !e.has_receipt; persist(); render(); }
 
   // ---------- สรุปเคลียร์เงิน ----------
   function summaryText() {

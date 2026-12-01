@@ -1422,6 +1422,7 @@ function saveLocalState(){
     localStorage.setItem("ea_cached_sale_items", JSON.stringify(state.saleItems));
     localStorage.setItem("ea_cached_movements", JSON.stringify(state.movements));
     localStorage.setItem("ea_cached_expenses", JSON.stringify(state.expenses));
+    if (Array.isArray(state.expenses) && state.expenses.length) localStorage.setItem("ea_petty_cash", JSON.stringify(state.expenses));
     localStorage.setItem("ea_cached_settings", JSON.stringify(state.settings));
     localStorage.setItem("ea_cached_purchase_orders", JSON.stringify(state.purchaseOrders || []));
     localStorage.setItem("ea_cached_auto_replenish_config", JSON.stringify(state.autoReplenishConfig || {}));
@@ -1871,6 +1872,12 @@ async function loadAll(){
     }
     applyTheme(state.settings?.theme || "ocean", state.settings?.colorMode || "dark");
 
+    // เงินสำรองจ่าย/ค่าใช้จ่าย เก็บในเครื่อง (ไม่มีในฐานข้อมูล) → โหลดจากเครื่อง ไม่ให้ถูกเขียนทับเป็นว่าง
+    try {
+      const keepExp = JSON.parse(localStorage.getItem("ea_petty_cash") || localStorage.getItem("ea_cached_expenses") || "[]");
+      if (Array.isArray(keepExp) && (!Array.isArray(state.expenses) || !state.expenses.length)) state.expenses = keepExp;
+    } catch (_) {}
+
     saveLocalState();
     state.cart=state.cart.map(c=>{const pr=productById(c.product_id);return pr?{...c,name:pr.product_name,barcode:pr.barcode,stock:Number(pr.stock_qty)}:null}).filter(Boolean);saveCartLocal();
     state.loading=false;
@@ -1925,6 +1932,17 @@ function getTodayItemStats(){
 
     stats[key].qty += Number(item.qty || 0);
     stats[key].revenue += Number(item.line_total || 0);
+  }
+
+  // ใบจองที่ส่งของวันนี้ (ไม่ได้เปิดบิล) → นับเป็นสินค้าที่ขายวันนี้ด้วย
+  let resvRows = [];
+  try { resvRows = window.eaReservationSaleRows?.(todayISO()) || []; } catch (e) { resvRows = []; }
+  for (const r of resvRows) {
+    if (!r.pid && /ริบมัดจำ/.test(r.name)) continue;
+    const key = r.pid || r.name;
+    if (!stats[key]) stats[key] = { product_id: r.pid || null, product_name: r.name || "ไม่ระบุ", qty: 0, revenue: 0 };
+    stats[key].qty += Number(r.qty || 0);
+    stats[key].revenue += Number(r.amount || 0);
   }
 
   return Object.values(stats);

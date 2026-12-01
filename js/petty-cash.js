@@ -6,7 +6,9 @@
  *  - จ่าย: เบี้ยเลี้ยงรายวัน (คน × บาท), ค่าน้ำแข็ง, น้ำดื่มในบูธ, ซื้อของใช้, ค่าเดินทาง, อาหาร, อื่นๆ
  *  - คืนเงินสำรอง (เหลือส่งคืน)
  *  - คงเหลือในมือ = เบิก − จ่าย − คืน • มีบิล/ไม่มีบิล • สรุปเคลียร์เงิน (พิมพ์ A4 / ส่ง LINE)
- * เก็บใน state.expenses (บันทึกในเครื่อง) • แยกจากเงินขายในกล่องเงิน
+ * เก็บใน state.expenses + สำรองในเครื่อง • ซิงค์ขึ้น Supabase (ตาราง ea_petty_cash, V17) ให้ทุกเครื่องเห็นตรงกัน
+ *  - บันทึกตอนออฟไลน์ได้ → ส่งขึ้นเองเมื่อออนไลน์ • ยังไม่ได้รัน V17 → ใช้ในเครื่องอย่างเดียวเหมือนเดิม
+ * แยกจากเงินขายในกล่องเงิน
  */
 (function () {
   const st = () => window.getEaAppState?.() || null;
@@ -46,6 +48,103 @@
     window.saveLocalState?.();
     try { localStorage.setItem('ea_petty_cash', JSON.stringify(st()?.expenses || [])); } catch (_) {}
   }
+
+  // ---------- ซิงค์ฐานข้อมูล (V17) ----------
+  const sb = () => window.getEaSupabaseClient?.() || null;
+  const PEND = 'ea_petty_pending', DEL = 'ea_petty_del', SYNCED = 'ea_petty_synced';
+  const lsArr = k => { try { const v = JSON.parse(localStorage.getItem(k) || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } };
+  const lsPut = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  const addTo = (k, id) => { const a = lsArr(k); if (!a.includes(id)) { a.push(id); lsPut(k, a); } };
+  const dropFrom = (k, ids) => { const set = new Set([].concat(ids)); lsPut(k, lsArr(k).filter(x => !set.has(x))); };
+  let cloud = 'unknown';      // on | off (ยังไม่มีตาราง) | offline
+  let syncing = null, lastSync = 0, lastErr = '';
+  const errTxt = e => String(e?.message || e?.code || e || '').slice(0, 140);
+  function toRow(e) {
+    return { id: e.id, kind: kindOf(e), category: e.category || 'other', title: e.title || '', amount: Number(e.amount || 0),
+      expense_date: e.expense_date || today(), expense_time: e.expense_time || '', has_receipt: e.has_receipt !== false,
+      people: Number(e.people || 0), rate: Number(e.rate || 0), recorder: e.recorder || '', note: e.note || '',
+      payment_method: e.payment_method || 'cash', device: '', created_at: e.created_at || null };
+  }
+  function fromRow(r) {
+    return { id: r.id, kind: r.kind, category: r.category, title: r.title, amount: Number(r.amount || 0), expense_date: String(r.expense_date || '').slice(0, 10),
+      expense_time: r.expense_time || '', has_receipt: !!r.has_receipt, people: Number(r.people || 0), rate: Number(r.rate || 0),
+      recorder: r.recorder || '', note: r.note || '', payment_method: r.payment_method || 'cash', created_at: r.created_at, updated_at: r.updated_at };
+  }
+  const missingTable = err => /ea_petty_cash|PGRST20[25]|42P01|42883|does not exist|schema cache/i.test(`${err?.code || ''} ${err?.message || ''}`);
+  async function pushSave(id) {
+    const c = sb(); const e = list().find(x => x.id === id); if (!c || !e || cloud === 'off') return;
+    const { error } = await c.rpc('ea_petty_cash', { p: { action: 'save', row: toRow(e) } });
+    if (!error) dropFrom(PEND, id); else { lastErr = errTxt(error); if (missingTable(error)) cloud = 'off'; }
+    updateCloudBadge();
+  }
+  async function pushDelete(id) {
+    const c = sb(); if (!c || cloud === 'off') return;
+    const { error } = await c.rpc('ea_petty_cash', { p: { action: 'delete', id } });
+    if (!error) dropFrom(DEL, id); else { lastErr = errTxt(error); if (missingTable(error)) cloud = 'off'; }
+  }
+  function syncCloud(force) {
+    if (syncing) return syncing;
+    if (!force && Date.now() - lastSync < 3000) return Promise.resolve();
+    syncing = (async () => {
+      const c = sb(); if (!c) { cloud = 'offline'; lastErr = 'ไม่ได้เชื่อมต่อฐานข้อมูล'; return; }
+      const { data, error } = await c.from('ea_petty_cash').select('*').limit(5000);
+      if (error) { cloud = missingTable(error) ? 'off' : 'offline'; lastErr = errTxt(error); return; }
+      cloud = 'on'; lastSync = Date.now(); lastErr = ''; startLive();
+      // 1) ลบที่ค้างส่ง
+      for (const id of lsArr(DEL)) await pushDelete(id);
+      // 2) ส่งรายการที่ค้าง (ครั้งแรกของเครื่องนี้: ส่งทุกรายการในเครื่องที่ยังไม่มีบนฐานข้อมูล)
+      const srv = new Map((data || []).map(r => [r.id, r]));
+      const first = !localStorage.getItem(SYNCED);
+      const pend = new Set(lsArr(PEND));
+      const local = list();
+      const toPush = local.filter(e => pend.has(e.id) || (first && !srv.has(e.id)));
+      let pushed = new Set();
+      if (toPush.length) {
+        const { error: e2 } = await c.rpc('ea_petty_cash', { p: { action: 'import', rows: toPush.map(toRow) } });
+        if (!e2) { pushed = new Set(toPush.map(e => e.id)); dropFrom(PEND, [...pushed]); }
+        else lastErr = 'ส่งขึ้นไม่สำเร็จ: ' + errTxt(e2);
+      }
+      if (!toPush.length || pushed.size) try { localStorage.setItem(SYNCED, '1'); } catch (_) {}
+      // 3) รวม: ฐานข้อมูลเป็นหลัก + รายการในเครื่องที่ยังส่งไม่สำเร็จ
+      const dels = new Set(lsArr(DEL));
+      const out = new Map();
+      for (const r of data || []) if (!r.deleted && !dels.has(r.id)) out.set(r.id, fromRow(r));
+      for (const e of local) if (pushed.has(e.id) || lsArr(PEND).includes(e.id) || (first && !srv.has(e.id))) { if (!(srv.get(e.id)?.deleted)) out.set(e.id, e); }
+      const s = st(); if (!s) return;
+      const before = JSON.stringify(s.expenses || []);
+      s.expenses = [...out.values()];
+      if (JSON.stringify(s.expenses) !== before) { persist(); if (s.page === 'expenses' && !$('ptcDialog')?.open) render(); }
+      else if (s.page === 'expenses' && !$('ptcDialog')?.open) updateCloudBadge();
+    })().catch(e => { console.warn('[petty-cash] sync', e); cloud = 'offline'; lastErr = errTxt(e); }).finally(() => { syncing = null; updateCloudBadge(); });
+    return syncing;
+  }
+  function cloudBadge() {
+    const n = lsArr(PEND).length + lsArr(DEL).length;
+    const t = new Date(lastSync || Date.now()).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const b = cloud === 'on' && !n && !lastErr ? `<span class="ptc-cloud on">☁️ ซิงค์ทุกเครื่องแล้ว • ${t} น.</span>`
+      : cloud === 'on' ? `<span class="ptc-cloud wait">⏳ รอส่งขึ้น ${n} รายการ</span>`
+      : cloud === 'off' ? '<span class="ptc-cloud off">📱 เก็บในเครื่องนี้ (ยังไม่ได้รัน SQL V17)</span>'
+      : cloud === 'offline' ? `<span class="ptc-cloud wait">⏳ ยังเชื่อมฐานข้อมูลไม่ได้${n ? ` • รอส่งขึ้น ${n} รายการ` : ''}</span>`
+      : '<span class="ptc-cloud wait">⏳ กำลังซิงค์…</span>';
+    return `${b}<button type="button" class="ptc-sync-btn" onclick="ptcSyncNow()">🔄 ซิงค์ตอนนี้</button>${lastErr ? `<div class="ptc-cloud-err">${esc(lastErr)}</div>` : ''}`;
+  }
+  async function ptcSyncNow() {
+    const b = document.querySelector('.ptc-sync-btn'); if (b) { b.disabled = true; b.textContent = 'กำลังซิงค์…'; }
+    await syncCloud(true);
+    toast(cloud === 'on' ? '☁️ ซิงค์แล้ว' : cloud === 'off' ? 'ยังไม่ได้รัน SQL V17 ใน Supabase' : 'ซิงค์ไม่สำเร็จ • ดูข้อความใต้ปุ่ม');
+    const s = st(); if (s?.page === 'expenses' && !$('ptcDialog')?.open) render();
+  }
+  function updateCloudBadge() { const b = $('ptcCloud'); if (b) b.innerHTML = cloudBadge(); }
+  let live = false;
+  function startLive() {
+    const c = sb(); if (!c || live) return; live = true;
+    try { c.channel('ea-petty-cash-live').on('postgres_changes', { event: '*', schema: 'public', table: 'ea_petty_cash' }, () => syncCloud(true)).subscribe(); } catch (_) {}
+  }
+  window.addEventListener('ea:data-refreshed', () => syncCloud());
+  window.addEventListener('online', () => syncCloud(true));
+  setTimeout(() => syncCloud(true), 3000);
+  // กันพลาด realtime: ระหว่างเปิดหน้าเงินสำรองจ่าย ดึงข้อมูลใหม่ทุก 20 วินาที
+  setInterval(() => { if (st()?.page === 'expenses' && !document.hidden && !$('ptcDialog')?.open) syncCloud(); }, 20000);
   // ลบข้อมูลตัวอย่างของระบบเดิม (ค่าเช่าบูธ/ข้าวกล่อง/ค่าน้ำมัน ที่แอปใส่ให้เอง)
   function dropDemo() {
     const s = st(); if (!s || !Array.isArray(s.expenses)) return;
@@ -72,6 +171,7 @@
     const s = st(); if (!s) return;
     dropDemo();
     window.setHeader?.('เงินสำรองจ่าย', 'เบิกเงินสำรอง • บันทึกค่าใช้จ่ายหน้างาน • คงเหลือในมือ • สรุปเคลียร์เงิน');
+    if (Date.now() - lastSync > 10000) setTimeout(() => syncCloud(), 0);
     const all = sorted();
     // คงเหลือสะสม (ตามลำดับเวลา)
     let bal = 0; const balById = {};
@@ -104,6 +204,7 @@
           </div>
           <div class="ptc-cats">${CATS.filter(c => Tr.byCat[c.id]).map(c => `<span>${c.icon} ${c.name} <b>฿${money(Tr.byCat[c.id])}</b></span>`).join('') || '<span class="muted">ยังไม่มีค่าใช้จ่าย</span>'}</div>
           <div class="ptc-tools">
+            <span id="ptcCloud">${cloudBadge()}</span>
             <button type="button" onclick="ptcCopy()">📋 คัดลอกส่ง LINE</button>
             <button type="button" onclick="ptcPrint()">🖨️ สรุปเคลียร์เงิน (A4)</button>
           </div>
@@ -211,8 +312,10 @@
     };
     const arr = list();
     if (form.id) { const i = arr.findIndex(e => e.id === form.id); if (i >= 0) arr[i] = { ...arr[i], ...rec, updated_at: new Date().toISOString() }; }
-    else arr.unshift({ id: 'ptc-' + Date.now().toString(36), ...rec, created_at: new Date().toISOString() });
+    let savedId = form.id;
+    if (!savedId) { savedId = 'ptc-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); arr.unshift({ id: savedId, ...rec, created_at: new Date().toISOString() }); }
     persist();
+    addTo(PEND, savedId); pushSave(savedId);
     $('ptcDialog')?.close();
     toast(`${form.kind === 'in' ? '💰 รับเงินสำรอง' : form.kind === 'return' ? '↩️ คืนเงินสำรอง' : '✅ บันทึกค่าใช้จ่าย'} ฿${money(amount)}`);
     form = null;
@@ -223,9 +326,9 @@
     const s = st(); const e = list().find(x => x.id === id); if (!e) return;
     if (!window.confirm(`ลบรายการ "${e.title}" ฿${money(e.amount)} ?`)) return;
     s.expenses = list().filter(x => x.id !== id);
-    persist(); render();
+    persist(); dropFrom(PEND, id); addTo(DEL, id); pushDelete(id); render();
   }
-  function ptcToggleBill(id) { const e = list().find(x => x.id === id); if (!e) return; e.has_receipt = !e.has_receipt; persist(); render(); }
+  function ptcToggleBill(id) { const e = list().find(x => x.id === id); if (!e) return; e.has_receipt = !e.has_receipt; persist(); addTo(PEND, id); pushSave(id); render(); }
 
   // ---------- สรุปเคลียร์เงิน ----------
   function summaryText() {
@@ -284,5 +387,5 @@
   }
 
   window.renderExpenses = render;
-  Object.assign(window, { ptcOpen, ptcRange, ptcF, ptcSetCat, ptcAllow, ptcSave, ptcEdit, ptcDelete, ptcToggleBill, ptcCopy, ptcPrint, eaPettyCashTotals: () => totals(sorted()) });
+  Object.assign(window, { ptcOpen, ptcRange, ptcF, ptcSetCat, ptcAllow, ptcSave, ptcEdit, ptcDelete, ptcToggleBill, ptcCopy, ptcPrint, eaPettyCashTotals: () => totals(sorted()), eaPettyCashSync: () => syncCloud(true), ptcSyncNow });
 })();

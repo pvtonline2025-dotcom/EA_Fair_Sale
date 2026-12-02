@@ -1,3 +1,5 @@
+
+
 /**
  * EA Fair Sale - ข้อความหน้าจอแบบเรียบ (Clean UI text)
  *

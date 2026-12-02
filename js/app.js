@@ -13530,8 +13530,20 @@ let _auditRenderTimer = null;
 function rerenderAuditView(delay = 0){
   clearTimeout(_auditRenderTimer);
   const run = () => {
+    // จำตำแหน่งเลื่อนไว้ (ตาราง + หน้า) → วาดใหม่แล้วอยู่ที่เดิม ไม่เด้งกลับรายการแรก
+    const keep = [...document.querySelectorAll(".audit-table-wrap, #content, .modal-body, #modal, .main, main")].map(n => [n, n.scrollTop, n.scrollLeft]);
+    const wx = window.scrollX, wy = window.scrollY;
+    const tables = [...document.querySelectorAll(".audit-table-wrap")].map(n => n.scrollTop);
     if(state.page === "audit") renderPhysicalAuditPage();
     else if(el("modal")?.open) renderStockAuditModalContent();
+    const restore = () => {
+      keep.forEach(([n, t, l]) => { if(n.isConnected && (n.scrollTop !== t || n.scrollLeft !== l)) { n.scrollTop = t; n.scrollLeft = l; } });
+      document.querySelectorAll(".audit-table-wrap").forEach((n, i) => { if(tables[i] !== undefined && n.scrollTop !== tables[i]) n.scrollTop = tables[i]; });
+      if(window.scrollY !== wy || window.scrollX !== wx) window.scrollTo(wx, wy);
+    };
+    restore();
+    // ไอคอนในปุ่มถูกแปลงหลังวาด (ความสูงหน้าเปลี่ยนนิดหน่อย) → ตั้งตำแหน่งซ้ำอีกรอบ
+    requestAnimationFrame(() => { restore(); setTimeout(restore, 60); setTimeout(restore, 180); });
   };
   if(delay > 0) _auditRenderTimer = setTimeout(run, delay); else run();
 }
@@ -14349,7 +14361,7 @@ function renderPhysicalAuditPage(){
   if(focusTarget){
     const t = el(focusTarget);
     if(t){
-      t.focus();
+      t.focus({ preventScroll: true });
       if(focusTarget === "auditSearchInput"){ const len = t.value.length; try{ t.setSelectionRange(len, len); }catch(_){} }
     }
   }
@@ -14359,7 +14371,7 @@ function renderPhysicalAuditPage(){
     if(ae && ae !== document.body && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
     if(document.querySelector("dialog[open]")) return;
     const coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
-    if(!coarse) el("auditBarcodeInput")?.focus();
+    if(!coarse) el("auditBarcodeInput")?.focus({ preventScroll: true });   // ไม่เลื่อนหน้ากลับขึ้นบน
   }, 50);
 }
 

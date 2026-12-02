@@ -57,3 +57,14 @@ html:not(#_a) .aud-ctl .audit-count-input { width: 64px !important; height: 34px
 /* จุดสถานะนับ: เทา = ยังไม่นับ (ใช้ยอดระบบ) • เขียว = นับแล้ว */
 .aud-dot { flex: none; width: 10px; height: 10px; margin-right: 4px; border-radius: 50%; background: transparent; border: 2px solid #64748b; }
 .aud-dot.on { background: #10b981; border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.2); }
+
+/* ติ๊ก ✓ ตรงกับระบบ */
+html:not(#_a) .aud-tick { flex: none; width: 38px; height: 38px; margin-right: 6px; padding: 0; border: 2px solid #64748b; border-radius: 0; background: transparent !important; color: transparent !important; font-size: 22px; font-weight: 900; line-height: 1; cursor: pointer; }
+html:not(#_a) .aud-tick:hover { border-color: #10b981; color: rgba(16,185,129,.45) !important; }
+html:not(#_a) .aud-tick.on { background: #10b981 !important; border-color: #10b981; color: #fff !important; }
+html[data-color-mode="light"]:not(#_a) .aud-tick { border-color: #94a3b8; }
+html[data-color-mode="light"]:not(#_a) .aud-tick.on { background: #059669 !important; border-color: #059669; color: #fff !important; }
+html:not(#_a) .aud-tick { display: inline-flex; align-items: center; justify-content: center; border-radius: 0 !important; box-shadow: none !important; }
+.aud-tick-mark { display: block; width: 10px; height: 18px; margin-top: -4px; border: solid transparent; border-width: 0 4px 4px 0; transform: rotate(45deg); }
+html:not(#_a) .aud-tick:hover .aud-tick-mark { border-color: rgba(16,185,129,.5); }
+html:not(#_a) .aud-tick.on .aud-tick-mark { border-color: #fff; }

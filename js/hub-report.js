@@ -150,6 +150,52 @@
 
   function qtyFor(r) { return adjust[r.id] ?? r.suggest; }
 
+  // ---- ใบเบิก: แก้หน่วย (เช่น สั่งเป็นแพ็ค/ลัง) + เพิ่มรายการเบิกเอง (จำไว้รายวันในเครื่อง) ----
+  const UNIT_CHOICES = ['ชิ้น', 'แพ็ค', 'ลัง', 'กล่อง', 'โหล', 'มัด', 'ม้วน', 'ผืน', 'กระสอบ', 'ถุง', 'แกลลอน', 'เส้น', 'อัน', 'ชุด'];
+  function dayKeyOf(prefix) { const d = new Date(); return `${prefix}${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+  function lsJson(k, def) { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? def; } catch (_) { return def; } }
+  function lsJsonSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }
+  const unitMap = () => lsJson(dayKeyOf('ea_restock_units_'), {});
+  const extraList = () => { const a = lsJson(dayKeyOf('ea_restock_extra_'), []); return Array.isArray(a) ? a : []; };
+  const saveExtras = a => lsJsonSet(dayKeyOf('ea_restock_extra_'), a);
+  function unitFor(r) { const u = unitMap()[r.id]; return (u && String(u).trim()) || r.unit; }
+  function rerenderRestock() {
+    const page = window.getEaAppState?.()?.page;
+    if (page === 'lowStock') window.renderLowStock?.(); else if (page === 'hub') window.renderHub?.();
+  }
+  function hubSetRestockUnit(id, v) {
+    const m = unitMap(); const u = String(v || '').trim().slice(0, 20);
+    if (u) m[id] = u; else delete m[id];
+    lsJsonSet(dayKeyOf('ea_restock_units_'), m);
+  }
+  function hubExtraSet(id, field, v) {
+    const a = extraList(); const x = a.find(e => e.id === id); if (!x) return;
+    if (field === 'qty') { const n = window.eaParseCountExpr ? window.eaParseCountExpr(v) : Number(v); x.qty = isNaN(n) ? 0 : Math.max(0, Math.round(n * 1000) / 1000); }
+    else if (field === 'unit') x.unit = String(v || '').trim().slice(0, 20) || 'ชิ้น';
+    saveExtras(a);
+  }
+  function hubExtraRemove(id) { saveExtras(extraList().filter(e => e.id !== id)); rerenderRestock(); }
+  function hubExtraPick(v) {
+    // เลือกชื่อสินค้าจากรายการ → ใส่หน่วยของสินค้าให้
+    const p = (st()?.products || []).find(x => x.product_name === String(v || '').trim());
+    const u = document.getElementById('hubExtraUnit');
+    if (p && u && !u.dataset.touched) u.value = p.unit || 'ชิ้น';
+  }
+  function hubExtraAdd() {
+    const nameEl = document.getElementById('hubExtraName'), qtyEl = document.getElementById('hubExtraQty'), unitEl = document.getElementById('hubExtraUnit');
+    const name = String(nameEl?.value || '').trim();
+    if (!name) { toast('พิมพ์ชื่อสินค้าที่ต้องการเบิกก่อน'); nameEl?.focus(); return; }
+    const n = window.eaParseCountExpr ? window.eaParseCountExpr(qtyEl?.value || '1') : Number(qtyEl?.value || 1);
+    const qty = isNaN(n) || n <= 0 ? 1 : Math.round(n * 1000) / 1000;
+    const p = (st()?.products || []).find(x => x.product_name === name);
+    const unit = String(unitEl?.value || '').trim() || p?.unit || 'ชิ้น';
+    const a = extraList();
+    a.push({ id: 'x' + Date.now().toString(36), pid: p?.id || null, name: p?.product_name || name, qty, unit, stock_unit: p ? (p.unit || 'ชิ้น') : '' });
+    saveExtras(a);
+    rerenderRestock();
+    setTimeout(() => document.getElementById('hubExtraName')?.focus(), 0);
+  }
+
   function restockWindowState() {
     const cfg = settings();
     const n = nowH();
@@ -159,14 +205,28 @@
     return { key: 'after', text: `เลยเวลาเบิกสินค้า (${cfg.winStart}–${cfg.winEnd} น.)` };
   }
 
+  function addFormHtml() {
+    const names = (st()?.products || []).filter(p => p.is_active !== false).map(p => p.product_name);
+    return `
+      <datalist id="eaUnitList2">${UNIT_CHOICES.map(u => `<option value="${u}">`).join('')}</datalist>
+      <datalist id="eaReqProducts">${names.map(n => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
+      <div class="hub-req-add">
+        <input id="hubExtraName" class="hub-req-name" type="text" list="eaReqProducts" placeholder="＋ เพิ่มรายการเบิกเอง: เลือกสินค้า หรือพิมพ์ชื่อของที่ต้องการ" oninput="hubExtraPick(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();hubExtraAdd()}">
+        <input id="hubExtraQty" class="hub-qty" type="text" inputmode="decimal" value="1" onfocus="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();hubExtraAdd()}" aria-label="จำนวน">
+        <input id="hubExtraUnit" class="hub-unit" type="text" list="eaUnitList2" value="ชิ้น" onfocus="this.select()" oninput="this.dataset.touched=1" aria-label="หน่วย">
+        <button type="button" class="hub-btn hub-req-addbtn" onclick="hubExtraAdd()">＋ เพิ่ม</button>
+      </div>`;
+  }
+
   function renderRestockPanel() {
     const f = forecast();
+    const extras = extraList();
     const w = restockWindowState();
     const cfg = f.cfg;
     return `
       <div class="hub-panel hub-restock ${w.key === 'now' ? 'is-now' : ''}">
         <div class="hub-panel-head">
-          <h2 class="hub-h">📦 แนะนำเบิกสินค้า <span class="hub-badge ${f.rows.length ? 'is-bad' : ''}">${f.rows.length}</span></h2>
+          <h2 class="hub-h">📦 แนะนำเบิกสินค้า <span class="hub-badge ${f.rows.length ? 'is-bad' : ''}">${f.rows.length + extras.length}</span></h2>
           <span class="hub-window hub-window-${w.key}">${escapeHtml(w.text)}</span>
         </div>
         <div class="hub-restock-cfg">
@@ -174,33 +234,51 @@
           <label>ปิดร้าน <input type="time" value="${escapeHtml(cfg.close)}" onchange="hubSetCfg('close', this.value)"></label>
           <label class="hub-check"><input type="checkbox" ${cfg.tomorrow ? 'checked' : ''} onchange="hubSetCfg('tomorrow', this.checked)"> เผื่อขายพรุ่งนี้ทั้งวัน${f.lastEventDay ? ' <b style="color:#f59e0b">(วันนี้วันสุดท้ายของงาน — ไม่เผื่อ)</b>' : ''}</label>
         </div>
-        ${f.rows.length ? `
+        ${(f.rows.length || extras.length) ? `
+          <datalist id="eaUnitList">${UNIT_CHOICES.map(u => `<option value="${u}">`).join('')}</datalist>
           <div class="hub-table-wrap">
-            <table class="hub-table">
-              <thead><tr><th>สินค้า</th><th>ขายวันนี้</th><th>เหลือ</th><th>จะหมดราว</th><th>เบิก</th></tr></thead>
+            <table class="hub-table hub-req-table">
+              <thead><tr><th>สินค้า</th><th>ขายวันนี้</th><th>เหลือ</th><th>จะหมดราว</th><th>เบิก</th><th>หน่วย</th><th></th></tr></thead>
               <tbody>
                 ${f.rows.map(r => `
                   <tr>
                     <td class="hub-td-name">${escapeHtml(r.name)}</td>
                     <td class="hub-num">${r.soldQty}</td>
-                    <td class="hub-num ${r.stock <= 0 ? 'is-out' : r.stock <= r.min ? 'is-low' : ''}">${r.stock}</td>
+                    <td class="hub-num ${r.stock <= 0 ? 'is-out' : r.stock <= r.min ? 'is-low' : ''}">${r.stock} <small>${escapeHtml(r.unit)}</small></td>
                     <td class="hub-num">${r.stock <= 0 ? '<b class="is-out">หมดแล้ว</b>' : r.outAt ? `<b class="is-low">${r.outAt} น.</b>` : '-'}</td>
-                    <td class="hub-num"><input class="hub-qty" type="number" inputmode="numeric" min="0" value="${qtyFor(r)}" onchange="hubSetRestockQty('${escapeHtml(r.id)}', this.value)"></td>
+                    <td class="hub-num"><input class="hub-qty" type="number" inputmode="decimal" min="0" value="${qtyFor(r)}" onchange="hubSetRestockQty('${escapeHtml(r.id)}', this.value)"></td>
+                    <td class="hub-num"><input class="hub-unit ${unitFor(r) !== r.unit ? 'is-changed' : ''}" type="text" list="eaUnitList" value="${escapeHtml(unitFor(r))}" onfocus="this.select()" onchange="hubSetRestockUnit('${escapeHtml(r.id)}', this.value); this.classList.toggle('is-changed', this.value.trim() !== '${escapeHtml(r.unit)}')"></td>
+                    <td></td>
                   </tr>`).join('')}
+                ${extras.map(e => {
+                  const p = e.pid ? (st()?.products || []).find(x => x.id === e.pid) : null;
+                  return `
+                  <tr class="hub-req-extra">
+                    <td class="hub-td-name">${escapeHtml(e.name)}<small class="hub-req-tag">เพิ่มเอง${p ? '' : ' • ไม่มีในระบบ'}</small></td>
+                    <td class="hub-num">-</td>
+                    <td class="hub-num">${p ? `${Number(p.stock_qty || 0)} <small>${escapeHtml(p.unit || 'ชิ้น')}</small>` : '-'}</td>
+                    <td class="hub-num">-</td>
+                    <td class="hub-num"><input class="hub-qty" type="text" inputmode="decimal" value="${e.qty}" onfocus="this.select()" onchange="hubExtraSet('${e.id}', 'qty', this.value)"></td>
+                    <td class="hub-num"><input class="hub-unit" type="text" list="eaUnitList" value="${escapeHtml(e.unit || 'ชิ้น')}" onfocus="this.select()" onchange="hubExtraSet('${e.id}', 'unit', this.value)"></td>
+                    <td class="hub-num"><button type="button" class="hub-req-del" onclick="hubExtraRemove('${e.id}')" title="ลบรายการ">✕</button></td>
+                  </tr>`;
+                }).join('')}
               </tbody>
             </table>
           </div>
-          <div class="hub-hint">คำนวณจากความเร็วการขายวันนี้ × ชั่วโมงที่เหลือถึงปิดร้าน${cfg.tomorrow ? ' + ขายพรุ่งนี้ทั้งวัน' : ''} + สต็อกขั้นต่ำ − คงเหลือ • แก้จำนวนได้</div>
+          <div class="hub-hint">คำนวณจากความเร็วการขายวันนี้ × ชั่วโมงที่เหลือถึงปิดร้าน${cfg.tomorrow ? ' + ขายพรุ่งนี้ทั้งวัน' : ''} + สต็อกขั้นต่ำ − คงเหลือ • แก้จำนวนและหน่วยได้ (เช่น เปลี่ยนเป็น แพ็ค / ลัง)</div>
+          ${addFormHtml()}
           <div class="hub-actions">
             <button type="button" class="hub-btn hub-btn-img" onclick="openRestockImage()">📷 ใบเบิกเป็นรูป (ส่ง LINE)</button>
             <button type="button" class="hub-btn-ghost" onclick="copyRestockText()">📋 คัดลอกข้อความ</button>
             <button type="button" class="hub-btn-ghost" onclick="printRestock()">🖨️ พิมพ์</button>
           </div>
         ` : (resvLines().length ? `
+          ${addFormHtml()}
           <div class="hub-actions">
             <button type="button" class="hub-btn hub-btn-img" onclick="openRestockImage()">📷 ใบเบิกเป็นรูป (ส่ง LINE)</button>
             <button type="button" class="hub-btn-ghost" onclick="copyRestockText()">📋 คัดลอกข้อความ</button>
-          </div>` : '<div class="hub-empty">ยังไม่มีสินค้าที่ต้องเบิก ✓</div>')}
+          </div>` : `<div class="hub-empty">ยังไม่มีสินค้าที่ต้องเบิก ✓</div>${addFormHtml()}`)}
         ${resvLines().length ? `<div class="hub-resv-note">📌 มีของสั่งจองที่ต้องเบิก ${new Set(resvLines().map(x => x.resId)).size} ใบ (${resvLines().length} รายการ) • รวมอยู่ในใบเบิกแล้ว</div>` : ''}
       </div>`;
   }
@@ -213,12 +291,17 @@
     if (page === 'lowStock') window.renderLowStock?.(); else window.renderHub?.();
   }
   function hubSetRestockQty(id, v) {
-    const n = Math.max(0, Math.floor(Number(v) || 0));
+    const n = Math.max(0, Math.round((Number(v) || 0) * 1000) / 1000);
     adjust[id] = n;
   }
 
   function restockList() {
-    return forecast().rows.map(r => ({ ...r, qty: qtyFor(r) })).filter(r => r.qty > 0);
+    const base = forecast().rows.map(r => ({ ...r, qty: qtyFor(r), stock_unit: r.unit, unit: unitFor(r) })).filter(r => r.qty > 0);
+    const extras = extraList().filter(e => Number(e.qty) > 0).map(e => {
+      const p = e.pid ? (st()?.products || []).find(x => x.id === e.pid) : null;
+      return { id: e.pid || e.id, name: e.name, qty: Number(e.qty), unit: e.unit || 'ชิ้น', stock_unit: p ? (p.unit || 'ชิ้น') : '', stock: p ? Number(p.stock_qty || 0) : null, extra: true, pid: e.pid || null };
+    });
+    return [...base, ...extras];
   }
 
   function shopName() { return st()?.settings?.shopName || 'EA Fair Sale'; }
@@ -500,7 +583,7 @@
     // เก็บใบเบิกที่ส่งแล้ว ไว้ใช้ "รับของตามใบเบิก" (ครั้งเดียวต่อการเปิดรูป)
     if (restockImg && !restockImg.reqSaved && restockImg.list?.length) {
       restockImg.reqSaved = true;
-      window.eaSaveRequisition?.(restockImg.list.map(r => ({ pid: r.id, name: r.name, unit: r.unit, qty: Number(r.qty) })), getRestockNote());
+      window.eaSaveRequisition?.(restockImg.list.filter(r => !r.extra || r.pid).map(r => ({ pid: r.extra ? r.pid : r.id, name: r.name, unit: r.unit, stock_unit: r.stock_unit || '', qty: Number(r.qty) })), getRestockNote());
     }
     const ids = restockImg?.resIds || [];
     if (!ids.length || restockImg.resMarked) return;
@@ -1246,7 +1329,7 @@
     renderHubToolbar: renderToolbar,
     renderHubRestockPanel: renderRestockPanel,
     hubSetCfg,
-    hubSetRestockQty,
+    hubSetRestockQty, hubSetRestockUnit, hubExtraSet, hubExtraRemove, hubExtraAdd, hubExtraPick,
     copyRestockText,
     printRestock,
     openRestockImage,

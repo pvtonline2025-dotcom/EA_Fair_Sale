@@ -13890,6 +13890,25 @@ function stepAuditCount(prodId, delta){
   rerenderAuditView();
 }
 
+// ติ๊ก ✓ = นับแล้วตรงกับยอดในระบบ (ไม่ต้องกด +/− หรือพิมพ์) • ติ๊กซ้ำ = ยกเลิก (กลับเป็นยังไม่นับ)
+function tickAuditMatch(prodId){
+  const p = productById(prodId); if(!p) return;
+  initPhysicalAuditState(false);
+  const sys = Number(p.stock_qty || 0);
+  if(state.auditTouched[prodId] && Number(state.auditCounts[prodId]) === sys){
+    state.auditCounts[prodId] = sys;
+    delete state.auditTouched[prodId];
+    if(state.auditSoldDuring) delete state.auditSoldDuring[prodId];
+    if(state.auditCountedAt) delete state.auditCountedAt[prodId];
+  } else {
+    state.auditCounts[prodId] = sys;
+    state.auditTouched[prodId] = true;
+    markAuditCounted(prodId);
+  }
+  try { window.beepSuccess?.(); } catch(_) {}
+  rerenderAuditView();
+}
+
 function resetAuditProductToSystem(prodId){
   const p = productById(prodId);
   if(p){
@@ -14270,6 +14289,7 @@ function renderPhysicalAuditPage(){
                   </td>
                   <td style="text-align:center;">
                     <div class="audit-count-control aud-ctl"><span class="aud-dot ${state.auditTouched[p.id] ? 'on' : ''}" title="${state.auditTouched[p.id] ? 'นับแล้ว' : 'ยังไม่นับ (ใช้ยอดระบบ)'}"></span>
+                      <button type="button" class="aud-tick ${state.auditTouched[p.id] && item.diff === 0 ? 'on' : ''}" onclick="tickAuditMatch('${p.id}')" title="${state.auditTouched[p.id] && item.diff === 0 ? 'แตะอีกครั้งเพื่อยกเลิก' : 'นับแล้วตรงกับระบบ (ติ๊กเดียวจบ)'}" aria-label="ตรงกับระบบ"><i class="aud-tick-mark"></i></button>
                       <button type="button" class="audit-step-btn" onclick="stepAuditCount('${p.id}', -1)" title="ลด 1">−</button>
                       <input type="text" class="audit-count-input" value="${item.countQty}" inputmode="tel" title="พิมพ์สูตรได้ เช่น 10+10+6" onfocus="this.select()" oninput="updateAuditCount('${p.id}', this.value, false)" onchange="updateAuditCount('${p.id}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
                       <button type="button" class="audit-step-btn" onclick="stepAuditCount('${p.id}', 1)" title="เพิ่ม 1">+</button>
@@ -14455,6 +14475,7 @@ function renderStockAuditModalContent(){
                   </td>
                   <td style="text-align:center;">
                     <div class="audit-count-control">
+                      <button type="button" class="aud-tick ${state.auditTouched[p.id] && item.diff === 0 ? 'on' : ''}" onclick="tickAuditMatch('${p.id}')" title="${state.auditTouched[p.id] && item.diff === 0 ? 'แตะอีกครั้งเพื่อยกเลิก' : 'นับแล้วตรงกับระบบ (ติ๊กเดียวจบ)'}" aria-label="ตรงกับระบบ"><i class="aud-tick-mark"></i></button>
                       <button type="button" class="audit-step-btn" onclick="stepAuditCount('${p.id}', -1)" title="ลด 1">−</button>
                       <input type="text" class="audit-count-input" value="${item.countQty}" inputmode="tel" title="พิมพ์สูตรได้ เช่น 10+10+6" onfocus="this.select()" oninput="updateAuditCount('${p.id}', this.value, false)" onchange="updateAuditCount('${p.id}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
                       <button type="button" class="audit-step-btn" onclick="stepAuditCount('${p.id}', 1)" title="เพิ่ม 1">+</button>
@@ -22150,7 +22171,7 @@ Object.assign(window,{
   clearExpenseSearch,calculateFinancials,openExpenseModal,closeExpenseModal,saveExpenseFromModal,
   deleteExpense,renderExpenses,exportExpensesExcel,exportExpensesCSV,printExpensesReport,
   showReceiptModal,closeReceiptModal,printReceipt,saveReceiptAsJPEG,toast,el,
-  openBarcodePrintModal,closeBarcodePrintModal,openBarcodePrintFromScanner,setBarcodeMode,setBarcodeFormat,setBarcodeQty,onBarcodeQtyChange,onBarcodeSearchInput,clearBarcodeSearch,onBarcodeProductSelect,toggleBarcodeOption,setRollWeights,syncMoveWeightsBox,onMoveWeightsInput,printMoveBarcodes,printLastRollLabels,barcodeSingleItems,setBarcodeBatchType,setBarcodeBatchExtra,toggleBarcodeFillPage,batchLabelItems,toggleBarcodeBatchOnlyInStock,assignGeneratedBarcode,promptEditBarcode,printBarcodeLabels,openBarcodePrintWindow,downloadBarcodeImage,
+  openBarcodePrintModal,closeBarcodePrintModal,openBarcodePrintFromScanner,setBarcodeMode,setBarcodeFormat,setBarcodeQty,onBarcodeQtyChange,onBarcodeSearchInput,clearBarcodeSearch,onBarcodeProductSelect,toggleBarcodeOption,tickAuditMatch,setRollWeights,syncMoveWeightsBox,onMoveWeightsInput,printMoveBarcodes,printLastRollLabels,barcodeSingleItems,setBarcodeBatchType,setBarcodeBatchExtra,toggleBarcodeFillPage,batchLabelItems,toggleBarcodeBatchOnlyInStock,assignGeneratedBarcode,promptEditBarcode,printBarcodeLabels,openBarcodePrintWindow,downloadBarcodeImage,
   openLowStockPdfModal,updateLowStockModalContent,printLowStockSummaryPDF,copyLowStockSummaryText,setDashboardChartMode,exportRestockOrderPDF,downloadRestockOrderText,copyRestockOrderText,setRestockMultiplier,resetRestockOrder,updateRestockItemQty,receivePOItems,updatePOStatus,viewPODetailModal,selectProductForPOTimeline,saveSmartPODraft,setReplenishmentOption,updateSmartPODraftQty,setStockForecastUrgencyFilter,setStockForecastCatFilter,onStockForecastSearchInput,setLowStockSubTab,setPosFilter,setDashboardPeriod,onDashboardDateInputChange,applyDashboardCustomDate,updateProductModalBarcodePreview,generateAndSetProductModalBarcode,applyReportCustomDate,exportAccountingJournalExcel,exportAccountingJournalCSV,updateLiveReceiptPreview,buildReportBasketTab
 });
 function render(){

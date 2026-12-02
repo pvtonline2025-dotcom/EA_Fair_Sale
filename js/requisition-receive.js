@@ -30,7 +30,7 @@
     const no = `REQ-${String(now.getFullYear()).slice(2)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
     const a = load();
     a.unshift({ id: 'rq' + Date.now().toString(36), no, createdAt: now.toISOString(), by: window.getStaffName?.() || st()?.terminal || '',
-      note: String(note || ''), items: (items || []).filter(i => i.pid && i.qty > 0).map(i => ({ pid: i.pid, name: i.name, unit: i.unit || 'ชิ้น', qty: r3(i.qty), got: 0 })),
+      note: String(note || ''), items: (items || []).filter(i => i.pid && i.qty > 0).map(i => ({ pid: i.pid, name: i.name, unit: i.unit || 'ชิ้น', stock_unit: i.stock_unit || '', qty: r3(i.qty), got: 0 })),
       status: 'sent', receipts: [] });
     save(a);
   }
@@ -47,7 +47,12 @@
     if (!dlg.open) dlg.showModal();
   }
   function rowsFrom(r) {
-    return r.items.map(i => ({ pid: i.pid, name: i.name, unit: i.unit, req: i.qty, got: i.got || 0, qty: Math.max(0, r3(i.qty - (i.got || 0))) }));
+    return r.items.map(i => {
+      // เบิกเป็นหน่วยอื่น (เช่น แพ็ค/ลัง) ต่างจากหน่วยสต็อก → ไม่เดาจำนวน ให้ใส่จำนวนรับเป็นหน่วยสต็อกเอง
+      const su = i.stock_unit || product(i.pid)?.unit || '';
+      const other = !!(su && i.unit && su !== i.unit);
+      return { pid: i.pid, name: i.name, unit: i.unit, stockUnit: su, other, req: i.qty, got: i.got || 0, qty: other ? 0 : Math.max(0, r3(i.qty - (i.got || 0))) };
+    });
   }
   function pickReq(id) {
     const r = load().find(x => x.id === id);
@@ -83,14 +88,14 @@
               const left = r.req ? r3(r.req - r.got) : null;
               const diff = r.req ? r3(r.got + (Number(r.qty) || 0) - r.req) : 0;
               return `<tr class="${r.req ? '' : 'extra'}">
-                <td><div class="n">${esc(r.name)}</div>${!r.req ? '<small>เพิ่มเอง (ไม่อยู่ในใบเบิก)</small>' : left > 0 ? `<small>ค้างรับ ${fmt(left)} ${esc(r.unit)}</small>` : '<small class="ok">รับครบแล้ว</small>'}</td>
+                <td><div class="n">${esc(r.name)}</div>${!r.req ? '<small>เพิ่มเอง (ไม่อยู่ในใบเบิก)</small>' : r.other ? `<small class="unit-warn">เบิกเป็น ${fmt(r.req)} ${esc(r.unit)} • ใส่จำนวนที่รับเป็น <b>${esc(r.stockUnit)}</b></small>` : left > 0 ? `<small>ค้างรับ ${fmt(left)} ${esc(r.unit)}</small>` : '<small class="ok">รับครบแล้ว</small>'}</td>
                 <td class="c">${r.req ? `${fmt(r.req)} <small>${esc(r.unit)}</small>` : '–'}</td>
                 <td class="c">${r.got ? fmt(r.got) : '–'}</td>
                 <td class="c"><div class="rqv-step">
                   <button type="button" onclick="rqvStep(${k},-1)">−</button>
                   <input type="text" inputmode="tel" value="${r.qty}" onchange="rqvQty(${k}, this.value)" onfocus="this.select()">
                   <button type="button" onclick="rqvStep(${k},1)">+</button>
-                </div>${r.req && diff ? `<small class="${diff > 0 ? 'plus' : 'minus'}">${diff > 0 ? `เกินใบเบิก +${fmt(diff)}` : `ขาด ${fmt(diff)}`}</small>` : ''}</td>
+                </div>${r.other ? `<small>${esc(r.stockUnit)}</small>` : ''}${r.req && diff && !r.other ? `<small class="${diff > 0 ? 'plus' : 'minus'}">${diff > 0 ? `เกินใบเบิก +${fmt(diff)}` : `ขาด ${fmt(diff)}`}</small>` : ''}</td>
                 <td class="c"><button type="button" class="rqv-del" onclick="rqvRemove(${k})" title="ลบรายการ">✕</button></td>
               </tr>`;
             }).join('') || '<tr><td colspan="5" class="rqv-none">ยังไม่มีรายการ • ค้นหาสินค้าด้านล่างเพื่อเพิ่ม</td></tr>'}
@@ -143,7 +148,7 @@
     const c = sb(), s = st();
     if (!c || s?.isOffline || !navigator.onLine) { toast('ออฟไลน์อยู่ • รับของเข้าสต็อกต้องใช้อินเทอร์เน็ต', 5000); return; }
     const a = load(); const req = a.find(r => r.id === form.reqId);
-    const lines = rows.map(r => `• ${r.name}: ${fmt(r.qty)} ${r.unit}${r.req && r3(r.got + r.qty - r.req) ? ` (เบิก ${fmt(r.req)})` : ''}`).join('\n');
+    const lines = rows.map(r => r.other ? `• ${r.name}: ${fmt(r.qty)} ${r.stockUnit} (เบิก ${fmt(r.req)} ${r.unit})` : `• ${r.name}: ${fmt(r.qty)} ${r.unit}${r.req && r3(r.got + r.qty - r.req) ? ` (เบิก ${fmt(r.req)})` : ''}`).join('\n');
     if (!window.confirm(`รับเข้าสต็อก ${rows.length} รายการ${req ? ` ตามใบเบิก ${req.no}` : ''}\n\n${lines}`)) return;
     const btn = $('rqvGo'); if (btn) { btn.disabled = true; btn.textContent = 'กำลังบันทึก...'; }
     const note = `รับตามใบเบิก${req ? ` ${req.no}` : ' (ไม่มีใบเบิก)'}${form.note ? ` • ${form.note}` : ''}`;
@@ -166,21 +171,18 @@
         else req.items.push({ pid: r.pid, name: r.name, unit: r.unit, qty: 0, got: Number(r.qty), extra: true });
       }
       req.receipts.push({ at: new Date().toISOString(), by: window.getStaffName?.() || s?.terminal || '', note: form.note, lines: ok.map(r => ({ pid: r.pid, name: r.name, qty: Number(r.qty) })) });
-      const allIn = req.items.filter(i => i.qty > 0).every(i => (i.got || 0) >= i.qty);
+      const otherUnit = i => { const su = i.stock_unit || product(i.pid)?.unit || ''; return !!(su && i.unit && su !== i.unit); };
+      const allIn = req.items.filter(i => i.qty > 0).every(i => otherUnit(i) ? (i.got || 0) > 0 : (i.got || 0) >= i.qty);
       req.status = allIn ? 'received' : 'partial';
       save(a);
     }
     window.saveLocalState?.();
     try { window.eaQuietRefresh?.(); } catch (_) {}
-    // ใบจองที่เบิกไว้ และของที่รับมาครบ → "มีของแล้ว"
-    let rsvReady = [];
-    try { rsvReady = (await window.eaReservationsAutoReceive?.(ok.map(r => ({ pid: r.pid, qty: Number(r.qty) })))) || []; } catch (_) {}
-    const rsvTxt = rsvReady.length ? ` • 📦 ใบจองมีของแล้ว ${rsvReady.length} ใบ (${rsvReady.join(', ')})` : '';
     if (fail.length) {
-      toast(`⚠️ รับเข้าแล้ว ${ok.length} • ไม่สำเร็จ ${fail.length} (${fail[0].e.message})${rsvTxt}`, 7000);
+      toast(`⚠️ รับเข้าแล้ว ${ok.length} • ไม่สำเร็จ ${fail.length} (${fail[0].e.message})`, 7000);
       form.rows = form.rows.filter(r => !ok.includes(r)); render();
     } else {
-      toast(`✅ รับเข้าสต็อกแล้ว ${ok.length} รายการ${req ? ` • ${req.status === 'received' ? 'ใบเบิกรับครบแล้ว' : 'ใบเบิกยังค้างรับบางรายการ'}` : ''}${rsvTxt}`, rsvTxt ? 7000 : 5000);
+      toast(`✅ รับเข้าสต็อกแล้ว ${ok.length} รายการ${req ? ` • ${req.status === 'received' ? 'ใบเบิกรับครบแล้ว' : 'ใบเบิกยังค้างรับบางรายการ'}` : ''}`, 5000);
       $('reqRecvDialog')?.close();
       if (s?.page === 'stock' || s?.page === 'lowStock') window.render?.();
     }

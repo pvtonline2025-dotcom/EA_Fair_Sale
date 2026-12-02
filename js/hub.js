@@ -66,6 +66,7 @@
       s.products = p.data || [];
       s.sales = [...(sales.data || []), ...keepSales];
       s.saleItems = [...(items.data || []), ...keepItems];
+      window.eaSplitCancelled?.(s);
       if (h.error) {
         if (h.error.message !== 'skipped') {
           // 404 = migration V10 not installed: stop asking until the app is reloaded

@@ -1,5 +1,5 @@
 // EA Fair Sale - Service Worker with Background Sync & Offline Support
-const CACHE_NAME = 'ea-fair-sale-v110';
+const CACHE_NAME = 'ea-fair-sale-v111';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -20,6 +20,7 @@ const STATIC_ASSETS = [
   '/css/light-clean.css',
   '/css/requisition.css',
   '/css/petty-cash.css',
+  '/css/sale-void.css',
   '/css/clean.css',
   '/manifest.json',
   '/js/offline-sync.js',
@@ -36,6 +37,7 @@ const STATIC_ASSETS = [
   '/js/audit-review.js',
   '/js/requisition-receive.js',
   '/js/petty-cash.js',
+  '/js/sale-void.js',
   '/js/phone-count.js',
   '/css/hub.css',
   '/css/variables.css',

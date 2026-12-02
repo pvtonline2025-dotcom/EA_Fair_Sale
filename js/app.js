@@ -753,6 +753,7 @@ let lastScannedAt=0;
 const el=id=>document.getElementById(id);
 const money=n=>Number(n||0).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const todayISO=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
+window.todayISO = todayISO;
 const getNDaysAgoISO=(n)=>{const d=new Date();d.setDate(d.getDate()-n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
 const formatThaiDateStr=(isoStr)=>{
   if(!isoStr||isoStr==="-") return "-";
@@ -1871,6 +1872,9 @@ async function loadAll(){
       if(r.setting_key==="color_mode")state.settings.colorMode=r.setting_value||"dark";
     }
     applyTheme(state.settings?.theme || "ocean", state.settings?.colorMode || "dark");
+
+    // บิลที่ยกเลิก (V18) → แยกออก ไม่นับในยอดขาย/รายงาน
+    window.eaSplitCancelled?.(state);
 
     // เงินสำรองจ่าย/ค่าใช้จ่าย เก็บในเครื่อง (ไม่มีในฐานข้อมูล) → โหลดจากเครื่อง ไม่ให้ถูกเขียนทับเป็นว่าง
     try {
@@ -17203,6 +17207,7 @@ function getFilteredSalesHistory(){
   initSalesHistoryFilter();
   const f = state.salesHistoryFilter;
   let list = Array.isArray(state.sales) ? [...state.sales] : [];
+  if (Array.isArray(state.cancelledSales) && state.cancelledSales.length) list = [...list, ...state.cancelledSales];
 
   // Filter by Date Range
   if (f.startDate && f.endDate) {
@@ -17253,6 +17258,7 @@ function getFilteredSalesHistory(){
 }
 
 function getSalesHistoryKPIs(filteredList){
+  filteredList = (filteredList || []).filter(s => !s.is_cancelled);
   const totalRev = filteredList.reduce((sum, s) => sum + Number(s.total_amount || 0), 0);
   const totalBills = filteredList.length;
   const avgBill = totalBills > 0 ? (totalRev / totalBills) : 0;
@@ -17583,7 +17589,7 @@ function renderSalesHistory(){
               </thead>
               <tbody>
                 ${pageItems.map((sale, idx) => {
-                  const sItems = (state.saleItems || []).filter(i => i.sale_id === sale.id || i.sale_id === sale.sale_no);
+                  const sItems = sale.is_cancelled && window.eaSaleItemsAny ? window.eaSaleItemsAny(sale) : (state.saleItems || []).filter(i => i.sale_id === sale.id || i.sale_id === sale.sale_no);
                   const itemsCount = sItems.reduce((sum, i) => sum + Number(i.qty || 1), 0);
                   const itemsSummaryText = sItems.map(i => `${i.product_name || 'สินค้า'} (${i.qty})`).slice(0, 2).join(", ") + (sItems.length > 2 ? ` และอีก ${sItems.length - 2} รายการ` : "");
                   const isCash = !sale.payment_method || sale.payment_method === 'cash';
@@ -17591,12 +17597,13 @@ function renderSalesHistory(){
                   const timeFormatted = sale.sale_time ? sale.sale_time.slice(0, 5) + ' น.' : (sale.created_at ? new Date(sale.created_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '-');
 
                   return `
-                    <tr>
+                    <tr class="${sale.is_cancelled ? 'sh-row-cancelled' : ''}">
                       <td style="text-align:center; color:#64748b; font-size:11.5px; font-weight:700;">${rowNum}</td>
                       <td>
                         <span class="sh-sale-no" onclick="openSaleDetailModal('${sale.id || sale.sale_no}')" title="คลิกเพื่อดูใบเสร็จ">
                           🧾 ${escapeHtml(sale.sale_no || sale.id)}
                         </span>
+                        ${sale.is_cancelled ? `<div class="sh-cancel-tag" title="${escapeHtml(sale.cancel_reason || '')}">🚫 ยกเลิกแล้ว${sale.cancel_reason ? ` • ${escapeHtml(sale.cancel_reason)}` : ''}</div>` : ''}
                       </td>
                       <td>
                         <div style="font-weight:700; color:#f1f5f9;">${formatThaiDateStr(sale.sale_date)}</div>
@@ -17629,7 +17636,7 @@ function renderSalesHistory(){
                       </td>
                       <td style="text-align:center;">
                         <button type="button" class="sh-btn-view" onclick="openSaleDetailModal('${sale.id || sale.sale_no}')" title="ดูรายละเอียดใบเสร็จ">
-                          👁️ รายละเอียด
+                          ${sale.is_cancelled ? '👁️ ดู' : '👁️ ดู / แก้ไข'}
                         </button>
                       </td>
                     </tr>
@@ -17642,16 +17649,16 @@ function renderSalesHistory(){
           <!-- Mobile Cards -->
           <div class="sh-cards-mobile">
             ${pageItems.map((sale, idx) => {
-              const sItems = (state.saleItems || []).filter(i => i.sale_id === sale.id || i.sale_id === sale.sale_no);
+              const sItems = sale.is_cancelled && window.eaSaleItemsAny ? window.eaSaleItemsAny(sale) : (state.saleItems || []).filter(i => i.sale_id === sale.id || i.sale_id === sale.sale_no);
               const itemsCount = sItems.reduce((sum, i) => sum + Number(i.qty || 1), 0);
               const itemsSummaryText = sItems.map(i => `${i.product_name || 'สินค้า'} (${i.qty})`).slice(0, 3).join(", ") + (sItems.length > 3 ? `...` : "");
               const isCash = !sale.payment_method || sale.payment_method === 'cash';
               const timeFormatted = sale.sale_time ? sale.sale_time.slice(0, 5) + ' น.' : '-';
 
               return `
-                <div class="sh-sale-card-mobile" onclick="openSaleDetailModal('${sale.id || sale.sale_no}')">
+                <div class="sh-sale-card-mobile ${sale.is_cancelled ? 'sh-row-cancelled' : ''}" onclick="openSaleDetailModal('${sale.id || sale.sale_no}')">
                   <div style="display:flex; justify-content:space-between; align-items:center;">
-                    <span class="sh-sale-no">🧾 ${escapeHtml(sale.sale_no || sale.id)}</span>
+                    <span class="sh-sale-no">🧾 ${escapeHtml(sale.sale_no || sale.id)}${sale.is_cancelled ? ' <span class="sh-cancel-tag">🚫 ยกเลิกแล้ว</span>' : ''}</span>
                     <strong style="font-size:15px; color:${isCash ? '#34d399' : '#c084fc'}; font-variant-numeric:tabular-nums;">
                       ฿${money(sale.total_amount)}
                     </strong>

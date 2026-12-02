@@ -1,0 +1,41 @@
+/* ยกเลิกบิล / แก้จำนวน (V18) — มุมเหลี่ยม เรียบ */
+.svd-bar { display: flex; gap: 8px; flex-wrap: wrap; width: 100%; margin-bottom: 10px; }
+.svd-btn { flex: 1 1 200px; min-height: 46px; padding: 0 14px; border: 1px solid #475569; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 14.5px; font-weight: 800; cursor: pointer; }
+.svd-btn:disabled { opacity: .6; cursor: wait; }
+.svd-btn.svd-reopen { background: #0369a1; border-color: #0369a1; color: #fff; }
+.svd-btn.svd-void { background: transparent; border-color: #dc2626; color: #ef4444; }
+#saleVoidDialog .svd-btn.svd-void { background: #dc2626; color: #fff; }
+.svd-cancelled { width: 100%; padding: 10px 12px; border: 1px solid #dc2626; background: rgba(220, 38, 38, .08); color: #ef4444; font-weight: 800; font-size: 14px; }
+.svd-cancelled small { color: #94a3b8; font-weight: 600; }
+
+.svd-dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(var(--vvh, 100vh) - 24px); padding: 0; border: 1px solid #334155; border-radius: 0; background: #0f172a; color: #e2e8f0; display: none; flex-direction: column; }
+.svd-dialog[open] { display: flex; }
+.svd-dialog::backdrop { background: rgba(2, 6, 23, .7); }
+.svd-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid #1e293b; font-size: 16px; }
+.svd-x { width: 36px; height: 36px; border: 1px solid #334155; border-radius: 0; background: transparent; color: inherit; font-size: 16px; cursor: pointer; }
+.svd-body { padding: 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.svd-sale { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; }
+.svd-total { font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.svd-items { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.svd-items td { padding: 6px 4px; border-bottom: 1px solid #1e293b; }
+.svd-items td.r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.svd-warn { padding: 8px 10px; border: 1px solid #d97706; background: rgba(217, 119, 6, .1); font-size: 13px; font-weight: 700; }
+.svd-note { padding: 8px 10px; border: 1px solid #334155; font-size: 13px; color: #94a3b8; }
+.svd-label { font-size: 13px; font-weight: 800; margin-top: 4px; }
+.svd-reasons { display: flex; flex-wrap: wrap; gap: 6px; }
+.svd-reasons button { min-height: 38px; padding: 0 12px; border: 1px solid #334155; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.svd-reasons button.on { border-color: #38bdf8; background: rgba(56, 189, 248, .14); color: #38bdf8; }
+.svd-input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #334155; border-radius: 0; background: #020617; color: inherit; font: inherit; font-size: 15px; }
+.svd-after { font-size: 12.5px; color: #94a3b8; }
+.svd-foot { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid #1e293b; }
+
+/* ประวัติบิล */
+.sh-row-cancelled td, .sh-sale-card-mobile.sh-row-cancelled { opacity: .62; }
+.sh-row-cancelled strong { text-decoration: line-through; }
+.sh-cancel-tag { display: inline-block; margin-top: 3px; padding: 1px 6px; border: 1px solid #dc2626; color: #ef4444; font-size: 11px; font-weight: 800; }
+
+/* โหมดสว่าง */
+html[data-color-mode="light"] .svd-dialog { background: #fff; color: #0f172a; border-color: #cbd5e1; }
+html[data-color-mode="light"] .svd-input { background: #f8fafc; border-color: #cbd5e1; }
+html[data-color-mode="light"] .svd-head, html[data-color-mode="light"] .svd-foot, html[data-color-mode="light"] .svd-items td, html[data-color-mode="light"] .svd-reasons button, html[data-color-mode="light"] .svd-x { border-color: #cbd5e1; }
+html[data-color-mode="light"] .svd-reasons button.on { color: #0369a1; border-color: #0369a1; background: rgba(3,105,161,.08); }

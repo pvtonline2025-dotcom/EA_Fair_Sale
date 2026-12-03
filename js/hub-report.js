@@ -70,7 +70,9 @@
   function soldLines() {
     const products = st()?.products || [];
     const map = new Map();
-    for (const it of todayItems()) {
+    // เปลี่ยนสินค้า (ค้างสลับ): ขายของคืนได้ → ลงรายงานเป็นของที่ลูกค้าเอาไป
+    const dayItems = window.eaSwapTransformItems ? window.eaSwapTransformItems(todayISO(), todayItems()) : todayItems();
+    for (const it of dayItems) {
       const price = Math.round(Number(it.unit_price || 0) * 10000) / 10000;
       const note = String(it.price_note || '').trim();
       const key = `${it.product_id || it.product_name}|${price}|${note}`;
@@ -735,13 +737,15 @@
     // บิลส่งของใบจอง: ส่วนลดท้ายบิล = หักมัดจำ (ไม่ใช่ส่วนลดจริง)
     const depDeduct = sum(sales.filter(s => /หักมัดจำ/.test(String(s.note || ''))), s => s.discount_amount);
     const rm = window.eaReservationMoney?.() || null;
+    // เงินค้างสลับที่ปิดวันนี้ (ขายของคืนได้แล้ว) → เข้ายอดวันนี้
+    const sw = window.eaSwapSettledOn ? window.eaSwapSettledOn(todayISO()) : { total: 0, cash: 0, qr: 0, n: 0 };
     return {
-      sales, sold, devices, products, rm, depDeduct,
+      sales, sold, devices, products, rm, depDeduct, swap: sw,
       bills: sales.length,
-      total: sum(sales, s => s.total_amount),
+      total: sum(sales, s => s.total_amount) + sw.total,
       discount: sum(sales, s => s.discount_amount) - depDeduct,
-      cashTotal: sum(cash, s => s.total_amount), cashBills: cash.length,
-      qrTotal: sum(qr, s => s.total_amount), qrBills: qr.length,
+      cashTotal: sum(cash, s => s.total_amount) + sw.cash, cashBills: cash.length,
+      qrTotal: sum(qr, s => s.total_amount) + sw.qr, qrBills: qr.length,
       units: sum(sold, r => r.qty),
       received,
       pending: sales.filter(s => s.is_pending_sync).length,

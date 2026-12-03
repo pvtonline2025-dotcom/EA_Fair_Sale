@@ -4105,7 +4105,9 @@ function renderHome(){
   let resvMoney = null;
   try { resvMoney = window.eaReservationMoney?.() || null; } catch (e) { resvMoney = null; }
   const resvSales = resvMoney ? Number(resvMoney.sales || 0) : 0;
-  const total = todayTotal() + resvSales;
+  // เงินค้างสลับที่ปิดวันนี้ (เปลี่ยนสินค้า) → เข้ายอดวันนี้ เหมือนรายงานที่ส่งฝ่ายขาย
+  const swapDay = window.eaSwapSettledOn ? window.eaSwapSettledOn(todayISO()) : { total: 0, cash: 0, qr: 0 };
+  const total = todayTotal() + resvSales + swapDay.total;
   const daySales = todaySales();
   const bills = daySales.length;
   const todayStats = getTodayItemStats();
@@ -4118,9 +4120,9 @@ function renderHome(){
 
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
-  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayCash || 0) : 0);
-  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayQr || 0) : 0);
-  const avgBill = bills > 0 ? Math.round((total - resvSales) / bills) : 0;
+  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayCash || 0) : 0) + swapDay.cash;
+  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayQr || 0) : 0) + swapDay.qr;
+  const avgBill = bills > 0 ? Math.round((total - resvSales - swapDay.total) / bills) : 0;
 
   const totalPay = (cashTotal + qrTotal) || 1;
   const cashPct = (cashTotal === 0 && qrTotal === 0) ? 50 : Math.round((cashTotal / totalPay) * 100);
@@ -4508,6 +4510,7 @@ function renderMenu(){
         { icon: "📱", title: "มือถือสแกนคิดเงิน", hint: "ใช้มือถือเป็นเครื่องคิดเงิน", on: "startRemoteScan()", accent: "green" },
         { icon: "🧾", title: "ประวัติการขาย", hint: billsToday ? `วันนี้ ${billsToday} บิล • ดูย้อนหลัง` : "ดูบิลย้อนหลัง", on: "go('salesHistory')", accent: "green" },
         { icon: "📌", title: "ใบสั่งจอง / มัดจำ", hint: "จองของ นัดวันรับ หักมัดจำ", on: "openReservations()", accent: "green", badge: (() => { const t = todayISO(); const n = (window.eaReservations?.() || []).filter(r => r.status === "booked" && r.pickup_date <= t).length; return n ? `${n} รับวันนี้` : ""; })(), badgeWarn: true },
+        { icon: "🔄", title: "เปลี่ยนสินค้า", hint: "ลูกค้าเปลี่ยนสี/รุ่น • ค้างสลับ", on: "eaSwapOpen()", accent: "green", badge: (() => { const h = window.eaSwapHeld?.(); return h && h.n ? `ค้าง ${h.n}` : ""; })(), badgeWarn: true },
         { icon: "💰", title: "กล่องเงิน (เรียลไทม์)", hint: "ดูบิล รับมา/ทอน • นับเงินตรวจ", on: "openCashbox()", accent: "green" },
         { icon: "🏢", title: "ศูนย์กลาง", hint: "ยอดทุกเครื่อง • รับเงินสด", on: "go('hub')", accent: "green" },
         { icon: "📲", title: "QR จุดขาย", hint: "ให้เจ้าหน้าที่สแกนด้วยมือถือตัวเอง", on: "go('qrStations')", accent: "green" },
@@ -7239,7 +7242,7 @@ function renderSale(){
       <div class="pos-panel">
         ${card("สินค้า", `
           ${leftContent}
-        `)}
+        `, `<button type="button" class="pos-swap-btn" onclick="eaSwapOpen('new')" title="ลูกค้าเอาสินค้ามาเปลี่ยน (เปลี่ยนสี/รุ่น)">🔄 เปลี่ยนสินค้า${(() => { const h = window.eaSwapHeld?.(); return h && h.n ? ` <span class="pos-swap-n">ค้าง ${h.n}</span>` : ""; })()}</button>`)}
 
       </div>
 
@@ -20458,11 +20461,14 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
     daySaleItems = [...daySaleItems, ...resvRows.map(r => ({ product_id: r.pid || null, product_name: r.name, qty: r.qty, unit_price: r.price, original_price: r.price, line_total: r.amount, unit: r.unit || "ชิ้น", price_note: r.note }))];
   }
   const resvRevenue = resvRows.reduce((a, r) => a + Number(r.amount || 0), 0);
+  // เปลี่ยนสินค้า (ค้างสลับ): ของคืนที่ขายได้วันนั้น → ลงเป็นของที่ลูกค้าเอาไป + เงินค้างสลับเข้ายอด
+  if (window.eaSwapTransformItems) daySaleItems = window.eaSwapTransformItems(targetDate, daySaleItems);
+  const swapRevenue = window.eaSwapSettledOn ? window.eaSwapSettledOn(targetDate).total : 0;
   const dayOfWeek = getThaiDayOfWeek(targetDate);
   const nowStr = new Date().toLocaleString("th-TH");
 
   // Calculations
-  const totalRevenue = daySales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + resvRevenue;
+  const totalRevenue = daySales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + resvRevenue + swapRevenue;
   const totalBills = daySales.length;
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");

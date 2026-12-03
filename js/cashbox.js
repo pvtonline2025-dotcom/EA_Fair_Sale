@@ -83,10 +83,13 @@
     const depMoved = r2(closed.reduce((a, r) => a + cashDep(r), 0));
     const depRefund = r2(closed.reduce((a, r) => a + (r.refund_method === 'cash' ? Number(r.refund_amount || 0) : 0), 0));
     const depIn = r2(depMoved - depRefund);
-    const expected = r2(b.float + cashTotal + finCash + depIn + adjIn - adjOut);
+    // เปลี่ยนสินค้า: เงินค้างสลับที่ปิดวันนี้ → ย้ายจากซองค้างสลับเข้ากล่อง (เหมือนมัดจำ)
+    const swIn = window.eaSwapSettledOn ? window.eaSwapSettledOn(todayISO(), devOk) : { cash: 0, qr: 0, n: 0 };
+    const swHeld = window.eaSwapHeld ? window.eaSwapHeld() : { cash: 0, qr: 0, n: 0 };
+    const expected = r2(b.float + cashTotal + finCash + depIn + swIn.cash + adjIn - adjOut);
     // โอน/QR ของใบจองที่ส่งของ/ปิดวันนี้ (มัดจำโอน + เงินคงค้างที่โอน − คืนเงินโอน)
     const resvQr = rm ? r2(Number(rm.todayQr || 0)) : 0;
-    return { b, cash, qr, cashTotal, qrTotal, resvQr, qrAll: r2(qrTotal + resvQr), adjIn, adjOut, depCash, finCash, refCash, depMoved, depRefund, depIn, closedCount: closed.filter(r => cashDep(r) > 0).length, rm, expected, bills: sales.length };
+    return { swIn, swHeld, b, cash, qr, cashTotal, qrTotal, resvQr: r2(resvQr + swIn.qr), qrAll: r2(qrTotal + resvQr + swIn.qr), adjIn, adjOut, depCash, finCash, refCash, depMoved, depRefund, depIn, closedCount: closed.filter(r => cashDep(r) > 0).length, rm, expected, bills: sales.length };
   }
 
   // ---------- หน้าจอ ----------
@@ -147,6 +150,7 @@
               <button type="button" class="cbx-link" onclick="cashboxEditFloat()">฿${money(sum.b.float)} ✏️</button></div>
             <div class="cbx-line"><span>+ ขายเงินสด <small>${sum.cash.length} บิล</small></span><b>฿${money(sum.cashTotal)}</b></div>
             ${sum.finCash ? `<div class="cbx-line"><span>+ รับเงินคงค้างใบจอง (สด)</span><b>฿${money(sum.finCash)}</b></div>` : ''}
+            ${sum.swIn.cash ? `<div class="cbx-line"><span>${sum.swIn.cash >= 0 ? '+' : '−'} เงินค้างสลับ (เปลี่ยนสินค้า ปิดวันนี้) <small>${sum.swIn.n} รายการ</small></span><b>฿${money(Math.abs(sum.swIn.cash))}</b></div>` : ''}
             ${sum.depMoved ? `<div class="cbx-line"><span>+ เงินมัดจำ (ส่งของแล้ว) <small>${sum.closedCount} ใบ</small></span><b>฿${money(sum.depMoved)}</b></div>` : ''}
             ${sum.depRefund ? `<div class="cbx-line"><span>− คืนมัดจำลูกค้า (สด)</span><b>฿${money(sum.depRefund)}</b></div>` : ''}
             ${sum.adjIn ? `<div class="cbx-line"><span>+ เติมเงินเข้า</span><b>฿${money(sum.adjIn)}</b></div>` : ''}
@@ -161,6 +165,7 @@
           </div>
 
           ${envelopeHtml(sum.rm)}
+          ${swapEnvelopeHtml(sum)}
 
           <div class="cbx-panel">
             <h3>ผลการนับวันนี้</h3>
@@ -198,6 +203,21 @@
         <div class="cbx-expected"><span>ในซองควรมีตอนนี้</span><strong>฿${money(m.heldCash)}</strong></div>
         ${m.pickedDepCash + m.cancelDepCash > 0 ? `<div class="cbx-env-move">ส่งของ/ยกเลิกวันนี้: ย้ายมัดจำ <b>฿${money(m.pickedDepCash + m.cancelDepCash)}</b> ออกจากซอง ใส่กล่องเงินแล้ว (รวมในยอดวันนี้)</div>` : ''}
         ${m.heldQr ? `<div class="cbx-line cbx-muted"><span>มัดจำโอน (อยู่ในบัญชี)</span><span>฿${money(m.heldQr)}</span></div>` : ''}
+      </div>`;
+  }
+
+  // ซองเงินค้างสลับ (เปลี่ยนสินค้า): แยกจากกล่อง จนกว่าจะขายของคืนได้
+  function swapEnvelopeHtml(sum) {
+    const h = sum.swHeld || {}, n = sum.swIn || {};
+    if (!h.n && !n.n) return '';
+    return `
+      <div class="cbx-panel cbx-env">
+        <h3>ซองเงินค้างสลับ (เปลี่ยนสินค้า)</h3>
+        <div class="cbx-line"><span>รอขายของคืน <small>${h.n || 0} รายการ</small></span><b>฿${money(h.cash || 0)}</b></div>
+        <div class="cbx-expected"><span>ในซองควรมีตอนนี้</span><strong>฿${money(h.cash || 0)}</strong></div>
+        ${n.cash ? `<div class="cbx-env-move">ขายของคืนได้วันนี้: ย้าย <b>฿${money(Math.abs(n.cash))}</b> ${n.cash >= 0 ? 'ออกจากซอง ใส่กล่องเงิน' : 'จากกล่องเงิน คืนเข้าซอง'}แล้ว (รวมในยอดวันนี้)</div>` : ''}
+        ${h.qr ? `<div class="cbx-line cbx-muted"><span>ส่วนต่างที่โอน (อยู่ในบัญชี)</span><span>฿${money(h.qr)}</span></div>` : ''}
+        <button type="button" class="cbx-btn" onclick="eaSwapOpen('list')">🔄 ดูรายการค้างสลับ</button>
       </div>`;
   }
 

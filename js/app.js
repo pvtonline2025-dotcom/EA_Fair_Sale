@@ -754,6 +754,17 @@ const el=id=>document.getElementById(id);
 const money=n=>Number(n||0).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const todayISO=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
 window.todayISO = todayISO;
+// เปิดหน้าเปลี่ยนสินค้า: ถ้าไฟล์ swaps.js ยังไม่ถูกโหลด (index.html/แคชเก่า) → โหลดเองแล้วเปิดให้
+window.eaSwapOpenSafe = function(tab){
+  if(typeof window.eaSwapOpen === "function"){ try { window.eaSwapOpen(tab); } catch(e){ console.error("[swap]", e); toast("เปิดหน้าเปลี่ยนสินค้าไม่สำเร็จ: " + (e?.message || e), 4000); } return; }
+  toast("กำลังโหลดหน้าเปลี่ยนสินค้า…");
+  if(!document.querySelector('link[href^="css/swaps.css"]')){ const l = document.createElement("link"); l.rel = "stylesheet"; l.href = "css/swaps.css?v=" + Date.now(); document.head.appendChild(l); }
+  const sc = document.createElement("script");
+  sc.src = "js/swaps.js?v=" + Date.now();
+  sc.onload = () => { if(typeof window.eaSwapOpen === "function") window.eaSwapOpen(tab); else toast("ไม่พบไฟล์ js/swaps.js บนเว็บ • อัปโหลดไฟล์ให้ครบ แล้วกดรีเฟรช ↻", 5000); };
+  sc.onerror = () => toast("ไม่พบไฟล์ js/swaps.js บนเว็บ • อัปโหลดไฟล์ให้ครบ แล้วกดรีเฟรช ↻", 5000);
+  document.body.appendChild(sc);
+};
 const getNDaysAgoISO=(n)=>{const d=new Date();d.setDate(d.getDate()-n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
 const formatThaiDateStr=(isoStr)=>{
   if(!isoStr||isoStr==="-") return "-";
@@ -4510,7 +4521,7 @@ function renderMenu(){
         { icon: "📱", title: "มือถือสแกนคิดเงิน", hint: "ใช้มือถือเป็นเครื่องคิดเงิน", on: "startRemoteScan()", accent: "green" },
         { icon: "🧾", title: "ประวัติการขาย", hint: billsToday ? `วันนี้ ${billsToday} บิล • ดูย้อนหลัง` : "ดูบิลย้อนหลัง", on: "go('salesHistory')", accent: "green" },
         { icon: "📌", title: "ใบสั่งจอง / มัดจำ", hint: "จองของ นัดวันรับ หักมัดจำ", on: "openReservations()", accent: "green", badge: (() => { const t = todayISO(); const n = (window.eaReservations?.() || []).filter(r => r.status === "booked" && r.pickup_date <= t).length; return n ? `${n} รับวันนี้` : ""; })(), badgeWarn: true },
-        { icon: "🔄", title: "เปลี่ยนสินค้า", hint: "ลูกค้าเปลี่ยนสี/รุ่น • ค้างสลับ", on: "eaSwapOpen()", accent: "green", badge: (() => { const h = window.eaSwapHeld?.(); return h && h.n ? `ค้าง ${h.n}` : ""; })(), badgeWarn: true },
+        { icon: "🔄", title: "เปลี่ยนสินค้า", hint: "ลูกค้าเปลี่ยนสี/รุ่น • ค้างสลับ", on: "eaSwapOpenSafe()", accent: "green", badge: (() => { const h = window.eaSwapHeld?.(); return h && h.n ? `ค้าง ${h.n}` : ""; })(), badgeWarn: true },
         { icon: "💰", title: "กล่องเงิน (เรียลไทม์)", hint: "ดูบิล รับมา/ทอน • นับเงินตรวจ", on: "openCashbox()", accent: "green" },
         { icon: "🏢", title: "ศูนย์กลาง", hint: "ยอดทุกเครื่อง • รับเงินสด", on: "go('hub')", accent: "green" },
         { icon: "📲", title: "QR จุดขาย", hint: "ให้เจ้าหน้าที่สแกนด้วยมือถือตัวเอง", on: "go('qrStations')", accent: "green" },
@@ -7242,7 +7253,7 @@ function renderSale(){
       <div class="pos-panel">
         ${card("สินค้า", `
           ${leftContent}
-        `, `<button type="button" class="pos-swap-btn" onclick="eaSwapOpen('new')" title="ลูกค้าเอาสินค้ามาเปลี่ยน (เปลี่ยนสี/รุ่น)">🔄 เปลี่ยนสินค้า${(() => { const h = window.eaSwapHeld?.(); return h && h.n ? ` <span class="pos-swap-n">ค้าง ${h.n}</span>` : ""; })()}</button>`)}
+        `, `<button type="button" class="pos-swap-btn" onclick="eaSwapOpenSafe('new')" title="ลูกค้าเอาสินค้ามาเปลี่ยน (เปลี่ยนสี/รุ่น)">🔄 เปลี่ยนสินค้า${(() => { const h = window.eaSwapHeld?.(); return h && h.n ? ` <span class="pos-swap-n">ค้าง ${h.n}</span>` : ""; })()}</button>`)}
 
       </div>
 

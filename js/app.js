@@ -12322,9 +12322,9 @@ function renderStockTableRow(p){
         </a>
       </td>
       <td class="col-price"><strong style="color:#4ade80; font-size:14px; font-weight:900;">฿${money(p.sale_price)}</strong> <small style="color:#94a3b8; font-size:11px; font-weight:normal;">/ ${escapeHtml(unitStr)}</small></td>
-      <td class="col-qty"><strong style="font-size:15px; color:${qtyColor}; font-weight:900;">${p.stock_qty}</strong> <span style="font-size:12px; color:#cbd5e1; font-weight:600; margin-left:3px;">${escapeHtml(unitStr)}</span></td>
       <td class="col-flow">${stockFlowCell(p, 'in')}</td>
       <td class="col-flow">${stockFlowCell(p, 'sold')}</td>
+      <td class="col-qty"><strong style="font-size:15px; color:${qtyColor}; font-weight:900;">${p.stock_qty}</strong> <span style="font-size:12px; color:#cbd5e1; font-weight:600; margin-left:3px;">${escapeHtml(unitStr)}</span></td>
       <td class="col-status">${statusForProduct(p)}</td>
       <td class="col-actions">
         <button class="mini-btn receive" onclick="quickReceive('${p.id}')">+ รับเข้า</button>
@@ -12446,9 +12446,9 @@ function renderStock(){
             <th class="col-barcode">Barcode</th>
             <th class="col-name sortable" onclick="toggleStockTableSort('name')" title="คลิกเพื่อเรียงตามชื่อสินค้า">สินค้า ${getSortIndicator('name')}</th>
             <th class="col-price sortable" onclick="toggleStockTableSort('price')" title="คลิกเพื่อเรียงตามราคา">ราคา ${getSortIndicator('price')}</th>
-            <th class="col-qty sortable" onclick="toggleStockTableSort('stock')" title="คลิกเพื่อเรียงตามสต็อกคงเหลือ">คงเหลือ ${getSortIndicator('stock')}</th>
             <th class="col-flow" title="รับเข้า / เบิกเข้าสต็อก (ไม่รวมคืนจากยกเลิกบิล และเปลี่ยนสินค้า)">เบิกเข้า</th>
             <th class="col-flow" title="จำนวนที่ขายตามบิล (ไม่รวมบิลที่ยกเลิก)">ขายไป</th>
+            <th class="col-qty sortable" onclick="toggleStockTableSort('stock')" title="คลิกเพื่อเรียงตามสต็อกคงเหลือ">คงเหลือ ${getSortIndicator('stock')}</th>
             <th class="col-status">สถานะ</th>
             <th class="col-actions">จัดการ</th>
             <th class="col-audit">ตรวจนับ</th>

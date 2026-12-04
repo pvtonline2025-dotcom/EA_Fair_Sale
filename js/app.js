@@ -12117,9 +12117,9 @@ const STOCK_FLOW_KEY = "ea_stock_flow_period";
 let stockFlowEvent = null;      // { key, at, map }
 let stockFlowLoading = false;
 function stockFlowPeriod(){
-  let v = "today";
-  try { v = localStorage.getItem(STOCK_FLOW_KEY) || "today"; } catch(_){}
-  return v === "event" ? "event" : "today";
+  let v = "event";
+  try { v = localStorage.getItem(STOCK_FLOW_KEY) || "event"; } catch(_){}
+  return v === "today" ? "today" : "event";
 }
 function setStockFlowPeriod(v){
   try { localStorage.setItem(STOCK_FLOW_KEY, v === "event" ? "event" : "today"); } catch(_){}
@@ -12224,6 +12224,36 @@ function stockFlowSwitch(){
       <span class="sf-switch-label">เบิก / ขาย:</span>
       <button type="button" class="${per==='today'?'on':''}" onclick="setStockFlowPeriod('today')">วันนี้</button>
       <button type="button" class="${per==='event'?'on':''}" onclick="setStockFlowPeriod('event')">${escapeHtml(evLabel)}${per==='event' && stockFlowLoading ? ' …' : ''}</button>
+    </div>`;
+}
+function stockFlowSummary(){
+  const f = state.__stockFlow;
+  const per = stockFlowPeriod();
+  const start = (state.settings && state.settings.eventStartDate) || "";
+  const title = per === "today" ? "สรุปวันนี้" : (start ? `สรุปทั้งงาน (ตั้งแต่ ${start.slice(8,10)}/${start.slice(5,7)}/${Number(start.slice(0,4)) + 543})` : "สรุปทั้งงาน");
+  if(!f) return `<div class="sf-summary"><div class="sf-sum-title">${title}</div><div class="sf-sum-wait">กำลังรวมยอด…</div></div>`;
+  let inQ = 0, inV = 0, soldQ = 0, soldV = 0, swQ = 0, leftQ = 0, leftV = 0, nIn = 0, nSold = 0;
+  (state.products || []).forEach(p => {
+    const price = Number(p.sale_price || 0);
+    const r = f[p.id];
+    const st = Math.max(0, Number(p.stock_qty || 0));
+    leftQ += st; leftV += st * price;
+    if(!r) return;
+    if(r.inQty){ inQ += r.inQty; inV += r.inQty * price; nIn++; }
+    if(r.sold){ soldQ += r.sold; soldV += r.sold * price; nSold++; }
+    swQ += r.swap || 0;
+  });
+  const n = v => Number(v).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+  const pct = inQ > 0 ? Math.round(soldQ / inQ * 100) : null;
+  return `
+    <div class="sf-summary">
+      <div class="sf-sum-title">${title}${per === "event" && stockFlowEvent && stockFlowEvent.local ? ' <small>(ข้อมูลในเครื่อง)</small>' : ''}</div>
+      <div class="sf-sum-grid">
+        <div class="sf-sum-box in"><span>เบิกเข้าทั้งหมด</span><strong>${n(inQ)} <small>ชิ้น</small></strong><em>${nIn} รายการ • มูลค่า ฿${money(inV)}</em></div>
+        <div class="sf-sum-box sold"><span>ขายไปทั้งหมด</span><strong>${n(soldQ)} <small>ชิ้น</small></strong><em>${nSold} รายการ • มูลค่า ฿${money(soldV)}${pct !== null ? ` • ${pct}% ของที่เบิก` : ''}${swQ ? ` • เปลี่ยน ${swQ > 0 ? '+' : ''}${n(swQ)}` : ''}</em></div>
+        <div class="sf-sum-box left"><span>คงเหลือตอนนี้</span><strong>${n(leftQ)} <small>ชิ้น</small></strong><em>มูลค่า ฿${money(leftV)}</em></div>
+      </div>
+      <div class="sf-sum-note">ชิ้น = รวมทุกหน่วย (แพ็ค/ม้วน/ผืน) • มูลค่าคิดจากราคาขายปัจจุบัน</div>
     </div>`;
 }
 window.setStockFlowPeriod = setStockFlowPeriod;
@@ -12515,6 +12545,7 @@ function renderStock(){
   el("content").innerHTML=`
     ${connectionNotice()}
     ${topControls}
+    ${stockFlowSummary()}
     <div id="stockDataViewContainer">
       ${card(`สินค้า ${totalItems} รายการ`, listHtml, `
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">

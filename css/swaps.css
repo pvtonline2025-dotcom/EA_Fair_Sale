@@ -92,3 +92,30 @@ html[data-color-mode="light"] .swp-pick, html[data-color-mode="light"] .swp-held
 html[data-color-mode="light"] .swp-diff.plus { color: #047857; }
 html[data-color-mode="light"] .swp-diff.minus { color: #b45309; }
 html[data-color-mode="light"] .swp-explain b { color: #0f172a; }
+
+/* V20: หลายรายการ */
+.swp-pick .swp-lines { display: flex; flex-direction: column; }
+.swp-line { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid #1e293b; }
+.swp-line-name { font-weight: 800; font-size: 14.5px; line-height: 1.35; min-width: 0; }
+.swp-line-name small { display: block; font-weight: 500; font-size: 12px; color: #94a3b8; }
+.swp-step.sm button { width: 36px; height: 38px; font-size: 18px; }
+.swp-step.sm input { width: 52px; height: 38px; font-size: 16px; }
+.swp-lprice { display: flex; align-items: center; gap: 4px; color: #94a3b8; font-size: 13px; }
+.swp-lprice input { width: 84px; height: 38px; padding: 0 8px; border: 1px solid #334155; border-radius: 0; background: #020617; color: #fff; font: inherit; font-size: 15px; font-weight: 800; text-align: right; }
+.swp-lines-empty { padding: 14px 0; color: #64748b; font-size: 13.5px; text-align: center; border-bottom: 1px dashed #334155; }
+.swp-subtotal { display: flex; justify-content: space-between; font-size: 13.5px; color: #94a3b8; }
+.swp-subtotal b { color: #e2e8f0; font-size: 16px; }
+.swp-diff-sub { margin-top: 6px; font-size: 13.5px; font-weight: 600; color: #cbd5e1; }
+.swp-diff-sub b { font-size: 15px; color: #fbbf24; }
+.swp-row .swp-note { flex: 1 1 260px; width: auto; }
+.swp-k { display: inline-block; min-width: 44px; margin-right: 4px; padding: 0 6px; border: 1px solid #10b981; color: #34d399; font-size: 11.5px; font-weight: 800; text-align: center; }
+.swp-k.out { border-color: #f59e0b; color: #fbbf24; }
+.swp-acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.swp-edit { min-height: 32px; padding: 0 12px; border: 1px solid #0369a1; border-radius: 0; background: transparent; color: #38bdf8; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+html[data-color-mode="light"] .swp-line { border-color: #e2e8f0; }
+html[data-color-mode="light"] .swp-lprice input { background: #fff; color: #0f172a; border-color: #cbd5e1; }
+html[data-color-mode="light"] .swp-subtotal b, html[data-color-mode="light"] .swp-diff-sub { color: #0f172a; }
+@media (max-width: 760px) {
+  .swp-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .swp-line .swp-lprice { grid-column: 1; }
+}

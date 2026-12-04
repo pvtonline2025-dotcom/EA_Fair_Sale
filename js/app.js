@@ -754,6 +754,13 @@ const el=id=>document.getElementById(id);
 const money=n=>Number(n||0).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const todayISO=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
 window.todayISO = todayISO;
+// หน่วยของรายการขาย: ใช้หน่วยของสินค้าเป็นหลัก (ea_sale_items ไม่ได้เก็บหน่วยไว้)
+function itemUnit(it){
+  const pid = it && (it.product_id || it.productId || it.id);
+  const p = pid ? (state.products || []).find(x => x.id === pid) : null;
+  return String((p && (p.unit || p.unit_name)) || (it && it.unit) || "ชิ้น").trim() || "ชิ้น";
+}
+window.eaItemUnit = itemUnit;
 // แบ่งจ่าย (V21): เงินสด/โอนของบิล • บิลปกติใช้ payment_method เหมือนเดิม
 function salePay(s){
   const t = Number(s?.total_amount || 0);
@@ -8078,7 +8085,7 @@ function generateInvoicePrintHTML(bill){
         <div class="print-item-name">${idx + 1}. ${escapeHtml(item.name)}</div>
         <div class="print-item-details">
           <span>
-            ${item.qty} ${escapeHtml(item.unit || "ชิ้น")} × ฿${money(item.unit_price)}
+            ${item.qty} ${escapeHtml(itemUnit(item))} × ฿${money(item.unit_price)}
             ${isDisc ? `<span style="font-size:9.5px; color:#444;"> (ลดจาก ฿${money(item.original_price)}${item.discount_note ? ' - '+escapeHtml(item.discount_note) : ''})</span>` : ''}
           </span>
           <span class="print-item-total">฿${money(item.line_total || (item.qty * item.unit_price))}</span>
@@ -8583,7 +8590,7 @@ async function saveReceiptAsJPEG(billParam){
       y += 16;
       ctx.font = `11.5px ${fontSans}`;
       ctx.fillStyle = "#64748b";
-      ctx.fillText(`   ${item.qty} ${item.unit || "ชิ้น"} × ฿${money(item.unit_price)}`, 24, y);
+      ctx.fillText(`   ${item.qty} ${itemUnit(item)} × ฿${money(item.unit_price)}`, 24, y);
 
       ctx.textAlign = "right";
       ctx.font = `bold 12.5px ${fontSans}`;
@@ -8788,7 +8795,7 @@ function showReceiptModal(bill){
     const isDisc = Boolean(item.is_discounted || (item.original_price && item.unit_price < item.original_price));
     const origLine = (item.original_price || item.unit_price) * item.qty;
     const currLine = item.unit_price * item.qty;
-    const unit = item.unit || "ชิ้น";
+    const unit = itemUnit(item);
 
     return `
       <div class="receipt-item-card">
@@ -12249,11 +12256,11 @@ function stockFlowSummary(){
     <div class="sf-summary">
       <div class="sf-sum-title">${title}${per === "event" && stockFlowEvent && stockFlowEvent.local ? ' <small>(ข้อมูลในเครื่อง)</small>' : ''}</div>
       <div class="sf-sum-grid">
-        <div class="sf-sum-box in"><span>เบิกเข้าทั้งหมด</span><strong>${n(inQ)} <small>ชิ้น</small></strong><em>${nIn} รายการ • มูลค่า ฿${money(inV)}</em></div>
-        <div class="sf-sum-box sold"><span>ขายไปทั้งหมด</span><strong>${n(soldQ)} <small>ชิ้น</small></strong><em>${nSold} รายการ • มูลค่า ฿${money(soldV)}${pct !== null ? ` • ${pct}% ของที่เบิก` : ''}${swQ ? ` • เปลี่ยน ${swQ > 0 ? '+' : ''}${n(swQ)}` : ''}</em></div>
-        <div class="sf-sum-box left"><span>คงเหลือตอนนี้</span><strong>${n(leftQ)} <small>ชิ้น</small></strong><em>มูลค่า ฿${money(leftV)}</em></div>
+        <div class="sf-sum-box in"><span>เบิกเข้าทั้งหมด</span><strong>${n(inQ)} <small>หน่วย</small></strong><em>${nIn} รายการ • มูลค่า ฿${money(inV)}</em></div>
+        <div class="sf-sum-box sold"><span>ขายไปทั้งหมด</span><strong>${n(soldQ)} <small>หน่วย</small></strong><em>${nSold} รายการ • มูลค่า ฿${money(soldV)}${pct !== null ? ` • ${pct}% ของที่เบิก` : ''}${swQ ? ` • เปลี่ยน ${swQ > 0 ? '+' : ''}${n(swQ)}` : ''}</em></div>
+        <div class="sf-sum-box left"><span>คงเหลือตอนนี้</span><strong>${n(leftQ)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(leftV)}</em></div>
       </div>
-      <div class="sf-sum-note">ชิ้น = รวมทุกหน่วย (แพ็ค/ม้วน/ผืน) • มูลค่าคิดจากราคาขายปัจจุบัน</div>
+      <div class="sf-sum-note">จำนวนรวมทุกหน่วย (แพ็ค/ม้วน/ผืน/ชิ้น) • มูลค่าคิดจากราคาขายปัจจุบัน</div>
     </div>`;
 }
 window.setStockFlowPeriod = setStockFlowPeriod;
@@ -20790,7 +20797,7 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
         weights: [],
         unitPrice: unitP,
         originalPrice: origP,
-        unit: i.unit || "ชิ้น",
+        unit: itemUnit(i),
         qty: 0,
         discount: 0,
         total: 0
@@ -20840,7 +20847,7 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
         unitPrice: unitP,
         unitDiscount: origP - unitP,
         qty: qty,
-        unit: i.unit || "ชิ้น",
+        unit: itemUnit(i),
         totalDiscount: lineDisc,
         lineTotal: Number(i.line_total) || (unitP * qty),
         discountNote: i.discount_note || parentSale?.discount_note || "ส่วนลดพิเศษ"

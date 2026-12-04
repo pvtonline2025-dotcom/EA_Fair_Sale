@@ -60,12 +60,91 @@
     } else {
       bar.innerHTML = `
         <button type="button" class="svd-btn svd-reopen" onclick="eaVoidSaleOpen('${esc(sale.id)}', true)">✏️ แก้จำนวน (ยกเลิกแล้วเปิดบิลใหม่)</button>
-        <button type="button" class="svd-btn svd-void" onclick="eaVoidSaleOpen('${esc(sale.id)}', false)">🚫 ยกเลิกบิล</button>`;
+        <button type="button" class="svd-btn svd-void" onclick="eaVoidSaleOpen('${esc(sale.id)}', false)">🚫 ยกเลิกบิล</button>
+        <button type="button" class="svd-btn svd-pay" onclick="eaSalePayOpen('${esc(sale.id)}')">💳 แก้วิธีจ่าย / แบ่งจ่าย${payLabel(sale)}</button>`;
       const t = $('receiptTitle'); if (t) t.textContent = 'รายละเอียดบิล';
     }
     foot.prepend(bar);
     // หน้าดูบิลย้อนหลัง ไม่ใช่ "ขายสำเร็จ" → ซ่อนเครื่องหมายถูกสีเขียว
     const badge = document.querySelector('#receiptDialog .receipt-success-badge'); if (badge) badge.style.display = 'none';
+  }
+
+  function payLabel(sale) {
+    const p = window.eaSalePay ? window.eaSalePay(sale) : null;
+    if (!p) return '';
+    return p.split ? ` <small>(สด ${money(p.cash)} + โอน ${money(p.qr)})</small>` : p.qr ? ' <small>(ตอนนี้: โอน)</small>' : ' <small>(ตอนนี้: เงินสด)</small>';
+  }
+
+  // ---------- แก้วิธีจ่าย / แบ่งจ่าย (V21) ----------
+  let payCur = null;
+  function payOpen(id) {
+    const sale = findSale(id);
+    if (!sale || isCancelled(sale)) { toast('ไม่พบบิล หรือบิลถูกยกเลิกแล้ว'); return; }
+    if (notSynced(sale)) { toast('บิลนี้ยังไม่ได้ส่งขึ้นระบบ (ออฟไลน์) • รอออนไลน์ก่อน', 3500); return; }
+    if (!sb() || !navigator.onLine) { toast('ต้องออนไลน์ก่อน'); return; }
+    const p = window.eaSalePay ? window.eaSalePay(sale) : { cash: Number(sale.total_amount || 0), qr: 0 };
+    payCur = { sale, total: Number(sale.total_amount || 0), cash: p.cash, qr: p.qr };
+    let dlg = $('salePayDialog');
+    if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'salePayDialog'; dlg.className = 'svd-dialog'; document.body.appendChild(dlg); }
+    payRender();
+    if (!dlg.open) dlg.showModal();
+    setTimeout(() => $('spdCash')?.focus(), 30);
+  }
+  function payRender() {
+    const dlg = $('salePayDialog'); if (!dlg || !payCur) return;
+    const { sale, total, cash, qr } = payCur;
+    const ok = Math.abs(cash + qr - total) < 0.01 && cash >= 0 && qr >= 0;
+    dlg.innerHTML = `
+      <div class="svd-head"><strong>💳 แก้วิธีจ่าย • ${esc(sale.sale_no || '')}</strong><button type="button" class="svd-x" onclick="document.getElementById('salePayDialog').close()" aria-label="ปิด">✕</button></div>
+      <div class="svd-body">
+        <div class="svd-sale"><div>ยอดบิล</div><div class="svd-total">฿${money(total)}</div></div>
+        <div class="spd-quick">
+          <button type="button" onclick="eaSalePaySet('all-cash')">💵 เงินสดทั้งหมด</button>
+          <button type="button" onclick="eaSalePaySet('all-qr')">📱 โอนทั้งหมด</button>
+        </div>
+        <label class="svd-label">💵 เงินสด</label>
+        <input id="spdCash" class="svd-input" type="number" inputmode="decimal" value="${cash}" onfocus="this.select()" oninput="eaSalePaySet('cash', this.value)">
+        <label class="svd-label">📱 โอน / QR</label>
+        <input id="spdQr" class="svd-input" type="number" inputmode="decimal" value="${qr}" onfocus="this.select()" oninput="eaSalePaySet('qr', this.value)">
+        <div id="spdHint" class="${ok ? 'svd-note' : 'svd-warn'}">${ok ? `เงินสด ฿${money(cash)} + โอน ฿${money(qr)} = ฿${money(total)} ✓` : `รวมต้องเท่ากับยอดบิล ฿${money(total)} (ตอนนี้ ฿${money(cash + qr)})`}</div>
+        <div class="svd-after">ยอดขายไม่เปลี่ยน • กล่องเงิน / รายงาน / ภาพรวมวันนี้ แยกเงินสดกับโอนตามนี้ทันที</div>
+      </div>
+      <div class="svd-foot">
+        <button type="button" class="svd-btn" onclick="document.getElementById('salePayDialog').close()">ปิด</button>
+        <button type="button" id="spdGo" class="svd-btn svd-reopen" ${ok ? '' : 'disabled'} onclick="eaSalePaySave()">✓ บันทึกวิธีจ่าย</button>
+      </div>`;
+  }
+  function paySet(k, v) {
+    if (!payCur) return;
+    const t = payCur.total, r = n => Math.round(Number(n || 0) * 100) / 100;
+    if (k === 'all-cash') { payCur.cash = t; payCur.qr = 0; payRender(); return; }
+    if (k === 'all-qr') { payCur.cash = 0; payCur.qr = t; payRender(); return; }
+    // พิมพ์ช่องหนึ่ง → อีกช่องคิดให้
+    const n = Math.max(0, Math.min(t, r(v)));
+    if (k === 'cash') { payCur.cash = n; payCur.qr = r(t - n); const q = $('spdQr'); if (q) q.value = payCur.qr; }
+    else { payCur.qr = n; payCur.cash = r(t - n); const c = $('spdCash'); if (c) c.value = payCur.cash; }
+    const ok = Math.abs(payCur.cash + payCur.qr - t) < 0.01;
+    const h = $('spdHint'); if (h) { h.className = ok ? 'svd-note' : 'svd-warn'; h.textContent = ok ? `เงินสด ฿${money(payCur.cash)} + โอน ฿${money(payCur.qr)} = ฿${money(t)} ✓` : `รวมต้องเท่ากับยอดบิล ฿${money(t)}`; }
+    const b = $('spdGo'); if (b) b.disabled = !ok;
+  }
+  async function paySave() {
+    if (!payCur) return;
+    const b = $('spdGo'); if (b) { b.disabled = true; b.textContent = 'กำลังบันทึก…'; }
+    const r = await window.eaSetSalePayment?.(payCur.sale.id, payCur.cash, payCur.qr);
+    if (!r?.ok) {
+      if (b) { b.disabled = false; b.textContent = '✓ บันทึกวิธีจ่าย'; }
+      const msg = `${r?.error?.code || ''} ${r?.error?.message || ''}`;
+      toast(/ea_set_sale_payment|PGRST202|42883/i.test(msg) ? 'ยังไม่ได้รัน SQL V21 ใน Supabase' : `บันทึกไม่สำเร็จ: ${r?.error?.message || ''}`, 4500);
+      return;
+    }
+    const sale = payCur.sale;
+    $('salePayDialog')?.close();
+    $('receiptDialog')?.open && $('receiptDialog').close();
+    payCur = null;
+    window.saveLocalState?.();
+    toast(`💳 แก้วิธีจ่ายบิล ${sale.sale_no || ''} แล้ว`);
+    try { window.render?.(); } catch (_) {}
+    window.dispatchEvent(new Event('ea:data-refreshed'));
   }
 
   // ใบเสร็จหลังขายเสร็จใหม่ ไม่ต้องมีแถบนี้
@@ -209,6 +288,6 @@
   window.eaSplitCancelled = splitCancelled;
   window.eaFindSaleAny = findSale;
   window.eaSaleItemsAny = itemsOf;
-  Object.assign(window, { eaVoidSaleOpen: open, eaVoidSaleReason: setReason, eaVoidSaleClose: close, eaVoidSaleConfirm: confirm });
+  Object.assign(window, { eaSalePayOpen: payOpen, eaSalePaySet: paySet, eaSalePaySave: paySave, eaVoidSaleOpen: open, eaVoidSaleReason: setReason, eaVoidSaleClose: close, eaVoidSaleConfirm: confirm });
   splitCancelled();
 })();

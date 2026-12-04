@@ -754,6 +754,15 @@ const el=id=>document.getElementById(id);
 const money=n=>Number(n||0).toLocaleString("th-TH",{minimumFractionDigits:2,maximumFractionDigits:2});
 const todayISO=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
 window.todayISO = todayISO;
+// แบ่งจ่าย (V21): เงินสด/โอนของบิล • บิลปกติใช้ payment_method เหมือนเดิม
+function salePay(s){
+  const t = Number(s?.total_amount || 0);
+  const c = s?.cash_amount, q = s?.qr_amount;
+  if(c != null && q != null && (Number(c) > 0 || Number(q) > 0)) return { cash: Number(c) || 0, qr: Number(q) || 0, split: Number(c) > 0 && Number(q) > 0 };
+  const pm = String(s?.payment_method || "").toLowerCase();
+  return (pm === "promptpay" || pm === "qr" || pm === "transfer") ? { cash: 0, qr: t, split: false } : { cash: t, qr: 0, split: false };
+}
+window.eaSalePay = salePay;
 // เปิดหน้าเปลี่ยนสินค้า: ถ้าไฟล์ swaps.js ยังไม่ถูกโหลด (index.html/แคชเก่า) → โหลดเองแล้วเปิดให้
 window.eaSwapOpenSafe = function(tab){
   if(typeof window.eaSwapOpen === "function"){ try { window.eaSwapOpen(tab); } catch(e){ console.error("[swap]", e); toast("เปิดหน้าเปลี่ยนสินค้าไม่สำเร็จ: " + (e?.message || e), 4000); } return; }
@@ -4131,8 +4140,8 @@ function renderHome(){
 
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
-  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayCash || 0) : 0) + swapDay.cash;
-  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + (resvMoney ? Number(resvMoney.todayQr || 0) : 0) + swapDay.qr;
+  const cashTotal = daySales.reduce((s, x) => s + salePay(x).cash, 0) + (resvMoney ? Number(resvMoney.todayCash || 0) : 0) + swapDay.cash;
+  const qrTotal = daySales.reduce((s, x) => s + salePay(x).qr, 0) + (resvMoney ? Number(resvMoney.todayQr || 0) : 0) + swapDay.qr;
   const avgBill = bills > 0 ? Math.round((total - resvSales - swapDay.total) / bills) : 0;
 
   const totalPay = (cashTotal + qrTotal) || 1;
@@ -6535,6 +6544,29 @@ function onPosSearchInput(val){state.posSearch=val;renderSale();setTimeout(()=>{
 function clearPosSearch(){state.posSearch="";renderSale();setTimeout(()=>el("posSearchInput")?.focus(),10)}
 function addProductToCartById(id){const p=productById(id);if(p)addProductToCart(p)}
 function setPaymentMethod(m){state.paymentMethod=m;renderSale()}
+// แบ่งจ่าย: พิมพ์ยอดเงินสด → อัปเดตยอดโอนทันที (ไม่วาดหน้าใหม่ทุกตัวอักษร)
+let splitCashTimer = null;
+function onSplitCashInput(v){
+  state.splitCash = v === "" ? "" : Number(v);
+  const total = cartTotal();
+  const sc = Math.max(0, Number(state.splitCash || 0));
+  const sq = Math.max(0, Math.round((total - sc) * 100) / 100);
+  const ok = sc > 0 && sc < total;
+  const a = el("splitQrAmount"); if(a) a.textContent = `฿${money(sq)}`;
+  const h = el("splitPayHint"); if(h){ h.className = `split-pay-hint ${ok ? "ok" : ""}`; h.textContent = ok ? `เงินสด ฿${money(sc)} + โอน ฿${money(sq)} = ฿${money(total)}` : "ใส่ยอดเงินสดที่รับมา (น้อยกว่ายอดบิล) ระบบคิดยอดโอนให้"; }
+  clearTimeout(splitCashTimer);
+  splitCashTimer = setTimeout(() => { renderSale(); setTimeout(() => { const i = el("splitCashInput"); if(i){ i.focus(); const len = String(i.value).length; try { i.setSelectionRange(len, len); } catch(_) {} } }, 10); }, 900);
+}
+// ตั้ง/แก้วิธีจ่ายของบิล (V21)
+async function setSalePaymentRemote(saleId, cash, qr){
+  if(!sb || !saleId) return { ok: false, error: { message: "offline" } };
+  const { data, error } = await sb.rpc("ea_set_sale_payment", { p_sale_id: saleId, p_cash: cash, p_qr: qr });
+  if(error) return { ok: false, error };
+  const s = (state.sales || []).find(x => x.id === saleId);
+  if(s) Object.assign(s, { payment_method: data?.payment_method || s.payment_method, cash_amount: data?.cash_amount ?? null, qr_amount: data?.qr_amount ?? null });
+  return { ok: true, data };
+}
+window.eaSetSalePayment = setSalePaymentRemote;
 function setQuickCash(amt){state.receivedCash=Number(amt);renderSale()}
 function addQuickCash(increment){
   const cur = Number(state.receivedCash || 0);
@@ -6701,6 +6733,7 @@ function renderCartTotalBox(){
       <div class="payment-method-toggle">
         <button class="pay-method-btn ${state.paymentMethod==='cash'?'active':''}" onclick="setPaymentMethod('cash')">💵 เงินสด</button>
         <button class="pay-method-btn ${state.paymentMethod==='promptpay'?'active':''}" onclick="setPaymentMethod('promptpay')">📱 สแกน QR / โอน</button>
+        <button class="pay-method-btn ${state.paymentMethod==='split'?'active':''}" onclick="setPaymentMethod('split')" title="บิลเดียว จ่ายทั้งเงินสดและโอน">💵+📱 แบ่งจ่าย</button>
       </div>
     `;
 
@@ -6808,6 +6841,28 @@ function renderCartTotalBox(){
               ℹ️ แนะนำ: ใส่เบอร์พร้อมเพย์ในเมนู <strong>ตั้งค่า (Settings)</strong> เพื่อแสดง QR รับเงินอัตโนมัติ
             </div>
           `}
+        </div>
+      `;
+    } else if (state.paymentMethod === "split") {
+      // แบ่งจ่าย: ใส่ยอดเงินสด → ที่เหลือโอน
+      const sc = Math.max(0, Number(state.splitCash || 0));
+      const sq = Math.max(0, Math.round((total - sc) * 100) / 100);
+      const ok = sc > 0 && sc < total;
+      const ppRaw = state.settings?.promptPayId || state.settings?.shopPhone || "";
+      const ppClean = String(ppRaw).replace(/[^0-9]/g, "");
+      paymentHtml += `
+        <div class="split-pay-box">
+          <div class="split-pay-row">
+            <label for="splitCashInput">💵 รับเงินสด</label>
+            <div class="cash-input-wrap"><span class="cash-currency-symbol">฿</span>
+              <input id="splitCashInput" type="number" inputmode="decimal" placeholder="0" value="${state.splitCash || ''}" oninput="onSplitCashInput(this.value)"></div>
+          </div>
+          <div class="split-pay-row">
+            <label>📱 โอน / QR</label>
+            <strong id="splitQrAmount" class="split-qr-amt">฿${money(sq)}</strong>
+          </div>
+          <div id="splitPayHint" class="split-pay-hint ${ok ? 'ok' : ''}">${ok ? `เงินสด ฿${money(sc)} + โอน ฿${money(sq)} = ฿${money(total)}` : 'ใส่ยอดเงินสดที่รับมา (น้อยกว่ายอดบิล) ระบบคิดยอดโอนให้'}</div>
+          ${ppClean && ok ? `<div class="split-pay-qr"><img src="https://promptpay.io/${ppClean}/${sq.toFixed(2)}.png" alt="QR โอน ฿${money(sq)}" onerror="this.parentElement.innerHTML='โอนเข้าพร้อมเพย์ ${ppClean} • ฿${money(sq)}'"></div>` : ''}
         </div>
       `;
     }
@@ -7982,7 +8037,7 @@ function generateInvoicePrintHTML(bill){
   const totalItemsCount = items.reduce((sum, item) => sum + (Number(item.qty) || 1), 0);
   
   const isCash = bill.paymentMethod === "cash";
-  const paymentLabel = isCash ? "เงินสด (Cash)" : "สแกน QR / โอนเงิน (PromptPay)";
+  const paymentLabel = bill.paymentMethod === "split" ? `แบ่งจ่าย: เงินสด ฿${money(bill.splitCash)} + โอน ฿${money(bill.splitQr)}` : isCash ? "เงินสด (Cash)" : "สแกน QR / โอนเงิน (PromptPay)";
   
   let paymentDetails = `
     <div class="print-row">
@@ -8784,6 +8839,11 @@ function showReceiptModal(bill){
         <span>สแกน QR / โอนเงิน</span>
       </div>
     `;
+  } else if(bill.paymentMethod === "split"){
+    paymentDetails = `
+      <div class="receipt-row" style="color:#94a3b8; margin-top:8px;"><span>💵 เงินสด</span><span>฿${money(bill.splitCash)}</span></div>
+      <div class="receipt-row" style="color:#38bdf8;"><span>📱 โอน / QR</span><span>฿${money(bill.splitQr)}</span></div>
+    `;
   }
 
   el("receiptBody").innerHTML = `
@@ -8859,12 +8919,12 @@ async function legacyRecordCartSale(items, saleNote, totalAmt, billDiscAmt){
     const saleNo = data?.sale_no || ("S-" + Date.now().toString().slice(-6));
     // Best-effort patches: payment method and net total after bill discount.
     if (data?.sale_id) {
-      try { await sb.from("ea_sales").update({ payment_method: state.paymentMethod }).eq("id", data.sale_id); } catch (e) {}
+      try { await sb.from("ea_sales").update({ payment_method: state.paymentMethod === "split" ? "cash" : state.paymentMethod }).eq("id", data.sale_id); } catch (e) {}
       if (billDiscAmt > 0) {
         try { await sb.from("ea_sales").update({ total_amount: totalAmt }).eq("id", data.sale_id); } catch (e) {}
       }
     }
-    return { saleNo };
+    return { saleNo, saleId: data?.sale_id || null };
   } catch (ex) {
     console.error("Remote checkout status uncertain:", ex);
     toast("ไม่ทราบผลการบันทึก กรุณาตรวจประวัติขายใน Supabase ก่อนกดซ้ำ");
@@ -8902,6 +8962,16 @@ async function checkoutCart(){
     }
     requested.set(it.product_id, (requested.get(it.product_id) || 0) + it.qty);
   }
+
+  // แบ่งจ่าย: ต้องออนไลน์ + เงินสดต้องน้อยกว่ายอดบิล
+  const isSplit = state.paymentMethod === "split";
+  const splitCashAmt = isSplit ? Math.round(Number(state.splitCash || 0) * 100) / 100 : 0;
+  const splitQrAmt = isSplit ? Math.round((totalAmt - splitCashAmt) * 100) / 100 : 0;
+  if (isSplit) {
+    if (state.isOffline || !sb || !navigator.onLine) { toast("แบ่งจ่ายต้องออนไลน์ • หรือเลือกเงินสด/โอนอย่างเดียว"); return; }
+    if (!(splitCashAmt > 0) || !(splitQrAmt > 0)) { toast("ใส่ยอดเงินสดที่รับมา (มากกว่า 0 และน้อยกว่ายอดบิล)"); el("splitCashInput")?.focus(); return; }
+  }
+  const payMethodDb = isSplit ? (splitQrAmt > splitCashAmt ? "promptpay" : "cash") : state.paymentMethod;
 
   // Cash: block checkout when the cashier entered less money than the total.
   const receivedInput = Number(state.receivedCash || 0);
@@ -8969,7 +9039,7 @@ async function checkoutCart(){
     staff_name: staffName,
     items,
     item_details: itemDetails,
-    payment_method: state.paymentMethod,
+    payment_method: payMethodDb,
     received_amount: state.paymentMethod === "cash" ? (recVal > 0 ? recVal : totalAmt) : totalAmt,
     change_amount: changeVal,
     total_amount: totalAmt,
@@ -8983,6 +9053,7 @@ async function checkoutCart(){
   let successRemote = false;
   let remoteTotal = 0;
   let remoteSaleNo = "";
+  let remoteSaleId = null;
   let queuedAfterNetworkError = false;
 
   if (sb && !state.isOffline && navigator.onLine) {
@@ -8994,6 +9065,7 @@ async function checkoutCart(){
       successRemote = true;
       remoteTotal = Number(result.data?.total_amount ?? totalAmt);
       remoteSaleNo = result.data?.sale_no || ("S-" + Date.now().toString().slice(-6));
+      remoteSaleId = result.data?.sale_id || result.data?.id || null;
     } else if (result.missingFunction) {
       // Database has neither V8 nor V7: legacy non-idempotent RPC.
       const legacy = await legacyRecordCartSale(items, saleNote, totalAmt, billDiscAmt);
@@ -9001,6 +9073,7 @@ async function checkoutCart(){
       successRemote = true;
       remoteTotal = totalAmt;
       remoteSaleNo = legacy.saleNo;
+      remoteSaleId = legacy.saleId || null;
     } else if (result.transient) {
       // The idempotent RPC makes it safe to queue this exact bill for replay.
       queuedAfterNetworkError = true;
@@ -9031,6 +9104,7 @@ async function checkoutCart(){
       received: state.paymentMethod === "cash" && recVal > 0 ? recVal : (remoteTotal || totalAmt),
       change: changeVal,
       paymentMethod: state.paymentMethod,
+      ...(isSplit ? { splitCash: splitCashAmt, splitQr: splitQrAmt } : {}),
       items: currentCartSnapshot
     };
     state.lastBill = bill;
@@ -9041,6 +9115,14 @@ async function checkoutCart(){
     updateBottomNav();
     beepSuccess();
     showReceiptModal(bill);
+    if (isSplit) {
+      // บันทึกยอดแบ่งจ่ายลงบิล (หา id จากเลขบิลถ้า RPC ไม่ส่งมา)
+      let sid = remoteSaleId;
+      if (!sid && remoteSaleNo) { try { const q = await sb.from("ea_sales").select("id").eq("sale_no", remoteSaleNo).limit(1); sid = q.data?.[0]?.id || null; } catch (_) {} }
+      const r = await setSalePaymentRemote(sid, splitCashAmt, splitQrAmt);
+      if (!r.ok) toast(/ea_set_sale_payment|PGRST202|42883/i.test(`${r.error?.code || ""} ${r.error?.message || ""}`) ? "ยังไม่ได้รัน SQL V21 • บิลนี้บันทึกเป็นช่องทางเดียว แก้ได้ที่ประวัติการขาย" : "บันทึกยอดแบ่งจ่ายไม่สำเร็จ • แก้ได้ที่ประวัติการขาย → ดู/แก้ไข → แก้วิธีจ่าย", 5000);
+    }
+    state.splitCash = "";
     await loadAll();
     return;
   }
@@ -9941,8 +10023,7 @@ function getTerminalStats(){
     a[c].bills++;
     const amt = Number(s.total_amount || 0);
     a[c].total += amt;
-    const isQ = s.payment_method === "promptpay" || s.payment_method === "qr" || s.payment_method === "transfer";
-    if(isQ) a[c].qr += amt; else a[c].cash += amt;
+    { const pp = salePay(s); a[c].qr += pp.qr; a[c].cash += pp.cash; }
   }
   return a;
 }
@@ -10366,8 +10447,8 @@ function renderDashboardToday(){
   // Payments
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");
-  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
-  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
+  const cashTotal = daySales.reduce((s, x) => s + salePay(x).cash, 0);
+  const qrTotal = daySales.reduce((s, x) => s + salePay(x).qr, 0);
   const cashPct = totalRevenue > 0 ? ((cashTotal / totalRevenue) * 100).toFixed(1) : "0.0";
   const qrPct = totalRevenue > 0 ? ((qrTotal / totalRevenue) * 100).toFixed(1) : "0.0";
 
@@ -10475,8 +10556,7 @@ function renderDashboardToday(){
     byTerminal[code].bills += 1;
     const amt = Number(sale.total_amount || 0);
     byTerminal[code].revenue += amt;
-    const isQ = sale.payment_method === "promptpay" || sale.payment_method === "qr" || sale.payment_method === "transfer";
-    if(isQ) byTerminal[code].qr += amt; else byTerminal[code].cash += amt;
+    { const pp = salePay(sale); byTerminal[code].qr += pp.qr; byTerminal[code].cash += pp.cash; }
   });
 
   // Category breakdown
@@ -11135,8 +11215,8 @@ function renderDashboardAll(){
   // Payments
   const qrSales = filteredSales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = filteredSales.filter(x => !x.payment_method || x.payment_method === "cash");
-  const cashTotal = cashSales.reduce((s, x) => s + Number(x.total_amount || 0), 0);
-  const qrTotal = qrSales.reduce((s, x) => s + Number(x.total_amount || 0), 0);
+  const cashTotal = filteredSales.reduce((s, x) => s + salePay(x).cash, 0);
+  const qrTotal = filteredSales.reduce((s, x) => s + salePay(x).qr, 0);
 
   // Group by terminal
   const byTerminal = {};
@@ -11146,8 +11226,7 @@ function renderDashboardAll(){
     byTerminal[code].bills += 1;
     const amt = Number(sale.total_amount || 0);
     byTerminal[code].total += amt;
-    const isQ = sale.payment_method === "promptpay" || sale.payment_method === "qr" || sale.payment_method === "transfer";
-    if(isQ) byTerminal[code].qr += amt; else byTerminal[code].cash += amt;
+    { const pp = salePay(sale); byTerminal[code].qr += pp.qr; byTerminal[code].cash += pp.cash; }
   }
 
   // Group by date
@@ -11532,14 +11611,9 @@ function renderAllDaysSalesChart(containerId, metric = "revenue", customSales = 
     byDate[d].bills += 1;
     const amt = Number(s.total_amount || 0);
     byDate[d].total += amt;
-    const isQ = s.payment_method === "promptpay" || s.payment_method === "qr" || s.payment_method === "transfer";
-    if(isQ){
-      byDate[d].qr += amt;
-      byDate[d].qrBills += 1;
-    } else {
-      byDate[d].cash += amt;
-      byDate[d].cashBills += 1;
-    }
+    { const pp = salePay(s);
+      byDate[d].qr += pp.qr; byDate[d].cash += pp.cash;
+      if(pp.qr > pp.cash) byDate[d].qrBills += 1; else byDate[d].cashBills += 1; }
   }
 
   const chartData = Object.values(byDate)
@@ -20483,8 +20557,8 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
   const totalBills = daySales.length;
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");
-  const cashTotal = cashSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
-  const qrTotal = qrSales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0);
+  const cashTotal = daySales.reduce((s, x) => s + salePay(x).cash, 0);
+  const qrTotal = daySales.reduce((s, x) => s + salePay(x).qr, 0);
   const totalUnits = daySaleItems.reduce((s, x) => s + (Number(x.qty) || 0), 0);
 
   // Group by Product & Selling Price for Section 1 (Combined Product Sales, separated by selling price)
@@ -22200,7 +22274,7 @@ Object.assign(window,{
   clearExpenseSearch,calculateFinancials,openExpenseModal,closeExpenseModal,saveExpenseFromModal,
   deleteExpense,renderExpenses,exportExpensesExcel,exportExpensesCSV,printExpensesReport,
   showReceiptModal,closeReceiptModal,printReceipt,saveReceiptAsJPEG,toast,el,
-  openBarcodePrintModal,closeBarcodePrintModal,openBarcodePrintFromScanner,setBarcodeMode,setBarcodeFormat,setBarcodeQty,onBarcodeQtyChange,onBarcodeSearchInput,clearBarcodeSearch,onBarcodeProductSelect,toggleBarcodeOption,tickAuditMatch,setRollWeights,syncMoveWeightsBox,onMoveWeightsInput,printMoveBarcodes,printLastRollLabels,barcodeSingleItems,setBarcodeBatchType,setBarcodeBatchExtra,toggleBarcodeFillPage,batchLabelItems,toggleBarcodeBatchOnlyInStock,assignGeneratedBarcode,promptEditBarcode,printBarcodeLabels,openBarcodePrintWindow,downloadBarcodeImage,
+  openBarcodePrintModal,closeBarcodePrintModal,openBarcodePrintFromScanner,setBarcodeMode,setBarcodeFormat,setBarcodeQty,onBarcodeQtyChange,onBarcodeSearchInput,clearBarcodeSearch,onBarcodeProductSelect,toggleBarcodeOption,tickAuditMatch,onSplitCashInput,setRollWeights,syncMoveWeightsBox,onMoveWeightsInput,printMoveBarcodes,printLastRollLabels,barcodeSingleItems,setBarcodeBatchType,setBarcodeBatchExtra,toggleBarcodeFillPage,batchLabelItems,toggleBarcodeBatchOnlyInStock,assignGeneratedBarcode,promptEditBarcode,printBarcodeLabels,openBarcodePrintWindow,downloadBarcodeImage,
   openLowStockPdfModal,updateLowStockModalContent,printLowStockSummaryPDF,copyLowStockSummaryText,setDashboardChartMode,exportRestockOrderPDF,downloadRestockOrderText,copyRestockOrderText,setRestockMultiplier,resetRestockOrder,updateRestockItemQty,receivePOItems,updatePOStatus,viewPODetailModal,selectProductForPOTimeline,saveSmartPODraft,setReplenishmentOption,updateSmartPODraftQty,setStockForecastUrgencyFilter,setStockForecastCatFilter,onStockForecastSearchInput,setLowStockSubTab,setPosFilter,setDashboardPeriod,onDashboardDateInputChange,applyDashboardCustomDate,updateProductModalBarcodePreview,generateAndSetProductModalBarcode,applyReportCustomDate,exportAccountingJournalExcel,exportAccountingJournalCSV,updateLiveReceiptPreview,buildReportBasketTab
 });
 function render(){

@@ -25,6 +25,7 @@
   const st = () => window.getEaAppState?.() || null;
   const r2 = n => Math.round(Number(n || 0) * 100) / 100;
   const isQr = pm => ['promptpay', 'qr', 'transfer'].includes(String(pm || '').toLowerCase());
+  const pay = x => (window.eaSalePay ? window.eaSalePay(x) : (isQr(x.payment_method) ? { cash: 0, qr: Number(x.total_amount || 0) } : { cash: Number(x.total_amount || 0), qr: 0 }));
   const norm = c => String(c || 'POS-01').trim().toUpperCase();
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (_) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
@@ -64,10 +65,11 @@
   function summary() {
     const b = loadBox();
     const sales = todaySalesAll();
-    const cash = sales.filter(x => !isQr(x.payment_method) && inBox(x));
-    const qr = sales.filter(x => isQr(x.payment_method));
-    const cashTotal = r2(cash.reduce((a, x) => a + Number(x.total_amount || 0), 0));
-    const qrTotal = r2(qr.reduce((a, x) => a + Number(x.total_amount || 0), 0));
+    // แบ่งจ่าย (V21): บิลเดียวมีทั้งเงินสด + โอน
+    const cash = sales.filter(x => pay(x).cash > 0 && inBox(x));
+    const qr = sales.filter(x => pay(x).qr > 0);
+    const cashTotal = r2(cash.reduce((a, x) => a + pay(x).cash, 0));
+    const qrTotal = r2(qr.reduce((a, x) => a + pay(x).qr, 0));
     const adjIn = r2(b.adjust.filter(a => a.amount > 0).reduce((s, a) => s + a.amount, 0));
     const adjOut = r2(b.adjust.filter(a => a.amount < 0).reduce((s, a) => s - a.amount, 0));
     let rm = null;
@@ -121,7 +123,7 @@
     }
     seenIds = ids;
 
-    const list = sales.filter(x => filter === 'all' || (filter === 'qr' ? isQr(x.payment_method) : !isQr(x.payment_method)));
+    const list = sales.filter(x => filter === 'all' || (filter === 'qr' ? pay(x).qr > 0 : pay(x).cash > 0));
     const last = sum.b.counts[sum.b.counts.length - 1];
     const devs = devicesToday(); const sel = selectedDevices();
 
@@ -287,7 +289,7 @@
           <span class="cbx-dev">${escapeHtml(norm(x.terminal_code))}${window.saleStaffName?.(x) ? ` <span class="cbx-staff">👤 ${escapeHtml(window.saleStaffName(x))}</span>` : ''}</span>
           <span class="cbx-no">${escapeHtml(String(x.sale_no || '').slice(-12))}</span>
           ${x.is_pending_sync ? '<span class="cbx-tag warn">รอซิงค์</span>' : ''}
-          <span class="cbx-pay ${qr ? 'qr' : 'cash'}">${qr ? 'โอน/QR' : 'เงินสด'}</span>
+          ${pay(x).split ? `<span class="cbx-pay split">แบ่งจ่าย</span>` : `<span class="cbx-pay ${qr ? 'qr' : 'cash'}">${qr ? 'โอน/QR' : 'เงินสด'}</span>`}
         </header>
         <div class="cbx-items">
           ${items.length ? items.map(i => `
@@ -299,7 +301,7 @@
         <footer>
           ${disc > 0 ? `<div class="cbx-f"><span>ส่วนลด</span><b class="disc">−฿${money(disc)}</b></div>` : ''}
           <div class="cbx-f"><span>ยอดบิล</span><b class="total">฿${money(total)}</b></div>
-          ${qr ? '' : `
+          ${pay(x).split ? `<div class="cbx-f"><span>💵 เงินสด</span><b>฿${money(pay(x).cash)}</b></div><div class="cbx-f"><span>📱 โอน</span><b>฿${money(pay(x).qr)}</b></div>` : qr ? '' : `
             <div class="cbx-f"><span>รับมา</span><b>฿${money(rec)}</b></div>
             <div class="cbx-f"><span>ทอน</span><b class="change">฿${money(change)}</b></div>`}
         </footer>

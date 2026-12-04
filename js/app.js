@@ -14062,9 +14062,34 @@ function setAllAuditToZero(){
   else renderStockAuditModalContent();
 }
 
+// ---- ไม่ต้องนับ: สินค้าที่หมดแล้ว (คงเหลือ 0) และไม่เบิกเพิ่ม → ไม่ต้องเช็ค 0 ทุกวัน ----
+// ถ้ากลับมามีสต็อก (รับเข้า) จะกลับมาให้นับเอง • รวมรายการที่ตั้ง "ไม่เบิกเพิ่ม" ในหน้าใบเบิกด้วย
+function auditSkipMap(){ try { const v = JSON.parse(localStorage.getItem("ea_audit_skip") || "{}"); return v && typeof v === "object" ? v : {}; } catch(_) { return {}; } }
+function restockSkipMap(){ try { const v = JSON.parse(localStorage.getItem("ea_restock_skip") || "{}"); return v && typeof v === "object" ? v : {}; } catch(_) { return {}; } }
+function isAuditSkipped(p, am, rm){
+  if(!p || Number(p.stock_qty || 0) > 0 || state.auditTouched?.[p.id]) return false;
+  am = am || auditSkipMap(); rm = rm || restockSkipMap();
+  if(am[p.id] === "count") return false;
+  return !!(am[p.id] || rm[p.id]);
+}
+function auditSkipProduct(id, on){
+  const m = auditSkipMap();
+  if(on === false) m[id] = "count"; else m[id] = new Date().toISOString();
+  try { localStorage.setItem("ea_audit_skip", JSON.stringify(m)); } catch(_) {}
+  if(on !== false) toast("ไม่ต้องนับรายการนี้แล้ว • กลับมาให้นับเองเมื่อมีสต็อก");
+  rerenderAuditView();
+}
+function auditSkippedHtml(){
+  const am = auditSkipMap(), rm = restockSkipMap();
+  const list = (state.products || []).filter(p => isAuditSkipped(p, am, rm));
+  if(!list.length) return "";
+  return `<div class="aud-skipped"><span>🚫 ไม่ต้องนับ (${list.length}) • ของหมด ไม่เบิกเพิ่ม:</span>${list.map(p => `<button type="button" onclick="auditSkipProduct('${p.id}', false)" title="กลับมานับรายการนี้">${escapeHtml(p.product_name)} ↩</button>`).join("")}</div>`;
+}
+
 function getAuditAnalyticsData(){
   initPhysicalAuditState(false);
-  const prods = state.products || [];
+  const _am = auditSkipMap(), _rm = restockSkipMap();
+  const prods = (state.products || []).filter(p => !isAuditSkipped(p, _am, _rm));
   const counts = state.auditCounts || {};
 
   let totalItems = prods.length;
@@ -14357,6 +14382,7 @@ function renderPhysicalAuditPage(){
           <button type="button" class="audit-pill-btn ${filter==='matched'?'active':''}" onclick="setAuditFilter('matched')">✓ ตรง (${analytics.matchCount})</button>
           <button type="button" class="audit-pill-btn ${filter==='untouched'?'active':''}" onclick="setAuditFilter('untouched')" title="สินค้าที่ยังไม่ได้สแกน/นับ (ใช้ยอดระบบอยู่)">⏳ ยังไม่นับ (${untouchedCount})</button>
         </div>
+        ${auditSkippedHtml()}
 
         <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
           <button type="button" class="btn btn-light" style="padding:6px 12px; font-size:12px;" onclick="setAllAuditToSystem()" title="คืนค่าทั้งหมดให้ตรงกับระบบ">🔄 รีเซ็ตตรงระบบ</button>
@@ -14395,7 +14421,7 @@ function renderPhysicalAuditPage(){
                 <tr class="${rowClass}${state.auditTouched[p.id] ? ' is-counted' : ' is-untouched'}">
                   <td><code style="color:#94a3b8; font-size:12px;">${escapeHtml(p.product_code || "-")}</code></td>
                   <td>
-                    <div style="font-weight:700; color:#f1f5f9; font-size:13.5px;">${escapeHtml(p.product_name)}</div>
+                    <div style="font-weight:700; color:#f1f5f9; font-size:13.5px;">${escapeHtml(p.product_name)}${Number(p.stock_qty || 0) <= 0 && !state.auditTouched[p.id] ? ` <button type="button" class="aud-skip-btn" onclick="auditSkipProduct('${p.id}')" title="ของหมดแล้ว ไม่เบิกเพิ่ม • ไม่ต้องนับทุกวัน">🚫 ไม่ต้องนับ</button>` : ''}</div>
                     ${window.eaAuditRemoteLine ? window.eaAuditRemoteLine(p) : ''}
                     ${state.auditTouched[p.id] && Number(state.auditSoldDuring?.[p.id] || 0) ? `<div class="audit-sold-during">🛒 ${Number(state.auditSoldDuring[p.id]) > 0 ? `ขายระหว่างนับ ${Number(state.auditSoldDuring[p.id])}` : `รับเข้าระหว่างนับ ${-Number(state.auditSoldDuring[p.id])}`} ${escapeHtml(p.unit || 'ชิ้น')} • ปรับยอดนับให้แล้ว</div>` : ''}
                     <div style="font-size:11px; color:#64748b; font-family:monospace; margin-top:2px;">
@@ -14586,7 +14612,7 @@ function renderStockAuditModalContent(){
                 <tr class="${rowClass}">
                   <td><code style="color:#94a3b8; font-size:11.5px;">${escapeHtml(p.product_code || "-")}</code></td>
                   <td>
-                    <div style="font-weight:700; color:#f1f5f9;">${escapeHtml(p.product_name)}</div>
+                    <div style="font-weight:700; color:#f1f5f9;">${escapeHtml(p.product_name)}${Number(p.stock_qty || 0) <= 0 && !state.auditTouched[p.id] ? ` <button type="button" class="aud-skip-btn" onclick="auditSkipProduct('${p.id}')" title="ของหมดแล้ว ไม่เบิกเพิ่ม • ไม่ต้องนับทุกวัน">🚫 ไม่ต้องนับ</button>` : ''}</div>
                     <div style="font-size:11px; color:#64748b; font-family:monospace;">${escapeHtml(p.barcode || "-")} • ฿${money(auditUnitPrice(p))}/${escapeHtml(p.unit||"ชิ้น")}</div>
                   </td>
                   <td style="text-align:center; font-weight:800; color:#94a3b8; font-size:14px;">
@@ -22295,7 +22321,7 @@ Object.assign(window,{
   clearExpenseSearch,calculateFinancials,openExpenseModal,closeExpenseModal,saveExpenseFromModal,
   deleteExpense,renderExpenses,exportExpensesExcel,exportExpensesCSV,printExpensesReport,
   showReceiptModal,closeReceiptModal,printReceipt,saveReceiptAsJPEG,toast,el,
-  openBarcodePrintModal,closeBarcodePrintModal,openBarcodePrintFromScanner,setBarcodeMode,setBarcodeFormat,setBarcodeQty,onBarcodeQtyChange,onBarcodeSearchInput,clearBarcodeSearch,onBarcodeProductSelect,toggleBarcodeOption,tickAuditMatch,onSplitCashInput,setRollWeights,syncMoveWeightsBox,onMoveWeightsInput,printMoveBarcodes,printLastRollLabels,barcodeSingleItems,setBarcodeBatchType,setBarcodeBatchExtra,toggleBarcodeFillPage,batchLabelItems,toggleBarcodeBatchOnlyInStock,assignGeneratedBarcode,promptEditBarcode,printBarcodeLabels,openBarcodePrintWindow,downloadBarcodeImage,
+  openBarcodePrintModal,closeBarcodePrintModal,openBarcodePrintFromScanner,setBarcodeMode,setBarcodeFormat,setBarcodeQty,onBarcodeQtyChange,onBarcodeSearchInput,clearBarcodeSearch,onBarcodeProductSelect,toggleBarcodeOption,tickAuditMatch,auditSkipProduct,onSplitCashInput,setRollWeights,syncMoveWeightsBox,onMoveWeightsInput,printMoveBarcodes,printLastRollLabels,barcodeSingleItems,setBarcodeBatchType,setBarcodeBatchExtra,toggleBarcodeFillPage,batchLabelItems,toggleBarcodeBatchOnlyInStock,assignGeneratedBarcode,promptEditBarcode,printBarcodeLabels,openBarcodePrintWindow,downloadBarcodeImage,
   openLowStockPdfModal,updateLowStockModalContent,printLowStockSummaryPDF,copyLowStockSummaryText,setDashboardChartMode,exportRestockOrderPDF,downloadRestockOrderText,copyRestockOrderText,setRestockMultiplier,resetRestockOrder,updateRestockItemQty,receivePOItems,updatePOStatus,viewPODetailModal,selectProductForPOTimeline,saveSmartPODraft,setReplenishmentOption,updateSmartPODraftQty,setStockForecastUrgencyFilter,setStockForecastCatFilter,onStockForecastSearchInput,setLowStockSubTab,setPosFilter,setDashboardPeriod,onDashboardDateInputChange,applyDashboardCustomDate,updateProductModalBarcodePreview,generateAndSetProductModalBarcode,applyReportCustomDate,exportAccountingJournalExcel,exportAccountingJournalCSV,updateLiveReceiptPreview,buildReportBasketTab
 });
 function render(){

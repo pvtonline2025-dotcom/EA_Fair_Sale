@@ -763,6 +763,18 @@ function salePay(s){
   return (pm === "promptpay" || pm === "qr" || pm === "transfer") ? { cash: 0, qr: t, split: false } : { cash: t, qr: 0, split: false };
 }
 window.eaSalePay = salePay;
+// เบิกออกสินค้าชำรุดที่เลือก "ลงรายงาน" → ขึ้นในใบรายงานขายรายวัน (ราคา 0 • ให้ฝ่ายขายตัดสต็อก)
+const DAMAGE_TAG = "[ลงรายงาน]";
+function damagedReportItems(dateISO){
+  const d2 = iso => { const d = new Date(iso); return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+  // แท็ก "[ลงรายงาน]" = ลงรายงานวันที่เบิก • "[ลงรายงาน 2026-12-04]" = ลงรายงานวันที่ระบุ (ใช้กับรายการที่เบิกไปก่อนหน้า)
+  const repDate = m => { const t = /\[ลงรายงาน(?:\s+(\d{4}-\d{2}-\d{2}))?\]/.exec(String(m.note || "")); return t ? (t[1] || d2(m.created_at) || m.movement_date) : null; };
+  return (state.movements || []).filter(m => Number(m.qty_change || 0) < 0 && repDate(m) === dateISO)
+    .map(m => { const p = productById(m.product_id);
+      return { id: "dmg-" + m.id, sale_id: null, product_id: m.product_id, product_name: p?.product_name || m.product_name || "สินค้า", unit: p?.unit || "ชิ้น",
+        qty: Math.abs(Number(m.qty_change || 0)), unit_price: 0, original_price: 0, line_total: 0, price_note: "ชำรุด (ตัดสต็อก)", _damaged: true }; });
+}
+window.eaDamagedItems = damagedReportItems;
 // เปิดหน้าเปลี่ยนสินค้า: ถ้าไฟล์ swaps.js ยังไม่ถูกโหลด (index.html/แคชเก่า) → โหลดเองแล้วเปิดให้
 window.eaSwapOpenSafe = function(tab){
   if(typeof window.eaSwapOpen === "function"){ try { window.eaSwapOpen(tab); } catch(e){ console.error("[swap]", e); toast("เปิดหน้าเปลี่ยนสินค้าไม่สำเร็จ: " + (e?.message || e), 4000); } return; }
@@ -13527,7 +13539,14 @@ async function saveMovement(){
   const moveProd = productById(prodId);
   const rollWs = moveProd?.track_weight && moveType === "IN" ? parseRollWeights(el("moveWeights")?.value) : [];
   const qty = rollWs.length || Number(el("moveQty")?.value || 0);
-  const baseNote = el("moveNote")?.value.trim() || "";
+  let baseNote = el("moveNote")?.value.trim() || "";
+  // เบิกออก (เช่น สินค้าชำรุด) → ถามว่าจะลงใบรายงานขายรายวันให้ฝ่ายขายตัดสต็อกไหม
+  if (moveType === "OUT" && prodId && Number(el("moveQty")?.value || 0) > 0) {
+    const p0 = productById(prodId);
+    if (window.confirm(`ลงใบรายงานขายรายวันด้วยไหม?\n\n${p0?.product_name || ""} × ${Number(el("moveQty")?.value || 0)} ${p0?.unit || ""}\nจะขึ้นในรายงานเป็น "ชำรุด (ตัดสต็อก)" ราคา 0 บาท\nให้ฝ่ายขายตัดสต็อกออก (ยอดเงินไม่เปลี่ยน)\n\nตกลง = ลงรายงาน • ยกเลิก = ไม่ลง (เบิกออกอย่างเดียว)`)) {
+      baseNote = `${DAMAGE_TAG} ${baseNote || "สินค้าชำรุด"}`.trim();
+    }
+  }
   const note = [baseNote, rollWs.length ? `น้ำหนัก ${rollWs.join(", ")} กก.` : ""].filter(Boolean).join(" • ") || null;
   state._lastRollReceive = null;
 
@@ -20546,6 +20565,8 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
     daySaleItems = [...daySaleItems, ...resvRows.map(r => ({ product_id: r.pid || null, product_name: r.name, qty: r.qty, unit_price: r.price, original_price: r.price, line_total: r.amount, unit: r.unit || "ชิ้น", price_note: r.note }))];
   }
   const resvRevenue = resvRows.reduce((a, r) => a + Number(r.amount || 0), 0);
+  // สินค้าชำรุดที่เบิกออก (เลือกลงรายงาน) → ราคา 0 ให้ฝ่ายขายตัดสต็อก
+  daySaleItems = [...daySaleItems, ...damagedReportItems(targetDate)];
   // เปลี่ยนสินค้า (ค้างสลับ): ของคืนที่ขายได้วันนั้น → ลงเป็นของที่ลูกค้าเอาไป + เงินค้างสลับเข้ายอด
   if (window.eaSwapTransformItems) daySaleItems = window.eaSwapTransformItems(targetDate, daySaleItems);
   const swapRevenue = window.eaSwapSettledOn ? window.eaSwapSettledOn(targetDate).total : 0;

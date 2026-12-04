@@ -73,7 +73,8 @@
     const products = st()?.products || [];
     const map = new Map();
     // เปลี่ยนสินค้า (ค้างสลับ): ขายของคืนได้ → ลงรายงานเป็นของที่ลูกค้าเอาไป
-    const dayItems = window.eaSwapTransformItems ? window.eaSwapTransformItems(todayISO(), todayItems()) : todayItems();
+    const dayItems = [...(window.eaSwapTransformItems ? window.eaSwapTransformItems(todayISO(), todayItems()) : todayItems()),
+      ...(window.eaDamagedItems ? window.eaDamagedItems(todayISO()) : [])];   // ชำรุด (ตัดสต็อก) ราคา 0
     for (const it of dayItems) {
       const price = Math.round(Number(it.unit_price || 0) * 10000) / 10000;
       const note = String(it.price_note || '').trim();
@@ -209,9 +210,31 @@
     return { key: 'after', text: `เลยเวลาเบิกสินค้า (${cfg.winStart}–${cfg.winEnd} น.)` };
   }
 
+  // ---- ไม่เบิกเพิ่ม (ของหมดแล้ว/จำนวนจำกัด): ซ่อนจากรายการแนะนำ จนกว่าจะกดคืน ----
+  const SKIP_KEY = 'ea_restock_skip';
+  function skipMap() { try { const v = JSON.parse(localStorage.getItem(SKIP_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (_) { return {}; } }
+  function visibleForecast() { const f0 = forecast(); const sk = skipMap(); return { ...f0, rows: f0.rows.filter(r => !sk[r.id]), skipped: f0.rows.filter(r => sk[r.id]) }; }
+  function hubSkipRestock(id, on) {
+    const m = skipMap();
+    if (on === false) delete m[id]; else m[id] = new Date().toISOString();
+    try { localStorage.setItem(SKIP_KEY, JSON.stringify(m)); } catch (_) {}
+    rerenderRestock();
+    if (on !== false) toast('เอาออกจากใบเบิกแล้ว • กด ↩ ด้านล่างเพื่อคืนรายการ');
+  }
+  function skippedHtml() {
+    const sk = skipMap(); const ids = Object.keys(sk); if (!ids.length) return '';
+    const ps = ids.map(id => (st()?.products || []).find(p => p.id === id)).filter(Boolean);
+    if (!ps.length) return '';
+    return `
+      <div class="hub-req-skipped">
+        <span>ไม่เบิกเพิ่ม (${ps.length}):</span>
+        ${ps.map(p => `<button type="button" onclick="hubSkipRestock('${escapeHtml(p.id)}', false)" title="คืนเข้ารายการแนะนำเบิก">${escapeHtml(p.product_name)} ↩</button>`).join('')}
+      </div>`;
+  }
+
   function addFormHtml() {
     const names = (st()?.products || []).filter(p => p.is_active !== false).map(p => p.product_name);
-    return `
+    return `${skippedHtml()}
       <datalist id="eaUnitList2">${UNIT_CHOICES.map(u => `<option value="${u}">`).join('')}</datalist>
       <datalist id="eaReqProducts">${names.map(n => `<option value="${escapeHtml(n)}">`).join('')}</datalist>
       <div class="hub-req-add">
@@ -223,7 +246,7 @@
   }
 
   function renderRestockPanel() {
-    const f = forecast();
+    const f = visibleForecast();
     const extras = extraList();
     const w = restockWindowState();
     const cfg = f.cfg;
@@ -252,7 +275,7 @@
                     <td class="hub-num">${r.stock <= 0 ? '<b class="is-out">หมดแล้ว</b>' : r.outAt ? `<b class="is-low">${r.outAt} น.</b>` : '-'}</td>
                     <td class="hub-num"><input class="hub-qty" type="number" inputmode="decimal" min="0" value="${qtyFor(r)}" onchange="hubSetRestockQty('${escapeHtml(r.id)}', this.value)"></td>
                     <td class="hub-num"><input class="hub-unit ${unitFor(r) !== r.unit ? 'is-changed' : ''}" type="text" list="eaUnitList" value="${escapeHtml(unitFor(r))}" onfocus="this.select()" onchange="hubSetRestockUnit('${escapeHtml(r.id)}', this.value); this.classList.toggle('is-changed', this.value.trim() !== '${escapeHtml(r.unit)}')"></td>
-                    <td></td>
+                    <td class="hub-num"><button type="button" class="hub-req-del" onclick="hubSkipRestock('${escapeHtml(r.id)}')" title="ไม่เบิกเพิ่ม (ของหมด/จำนวนจำกัด)">✕</button></td>
                   </tr>`).join('')}
                 ${extras.map(e => {
                   const p = e.pid ? (st()?.products || []).find(x => x.id === e.pid) : null;
@@ -321,7 +344,7 @@
   }
 
   function restockList() {
-    const base = forecast().rows.map(r => ({ ...r, qty: qtyFor(r), stock_unit: r.unit, unit: unitFor(r) })).filter(r => r.qty > 0);
+    const base = visibleForecast().rows.map(r => ({ ...r, qty: qtyFor(r), stock_unit: r.unit, unit: unitFor(r) })).filter(r => r.qty > 0);
     const extras = extraList().filter(e => Number(e.qty) > 0).map(e => {
       const p = e.pid ? (st()?.products || []).find(x => x.id === e.pid) : null;
       return { id: e.pid || e.id, name: e.name, qty: Number(e.qty), unit: e.unit || 'ชิ้น', stock_unit: p ? (p.unit || 'ชิ้น') : '', stock: p ? Number(p.stock_qty || 0) : null, extra: true, pid: e.pid || null };
@@ -922,7 +945,7 @@
     const d = reportData();
     let t = `📊 ยอดขายรายวัน ${shopName()}\n${dateTh()} (ณ ${timeTh()} น.)\n\n`;
     [...d.sold, ...d.resvRows].forEach((r, i) => {
-      t += `${i + 1}. ${r.name}${r.note ? ` **${r.note}**` : ''}  ${r.price === 0 ? 'แถม' : fmtPrice(r.price)} × ${fmtQty(r.qty)} ${r.unit} = ${money(r.amount)}\n`;
+      t += `${i + 1}. ${r.name}${r.note ? ` **${r.note}**` : ''}  ${r.price === 0 ? (/ชำรุด/.test(r.note) ? '0' : 'แถม') : fmtPrice(r.price)} × ${fmtQty(r.qty)} ${r.unit} = ${money(r.amount)}\n`;
     });
     t += `\nรวมทั้งหมด ${money([...d.sold, ...d.resvRows].reduce((a, r) => a + r.amount, 0))}`;
     if (d.discount > 0) t += `\nส่วนลดท้ายบิล −${money(d.discount)}\nยอดขายสุทธิ ${money(d.total + d.resvSales)}`;
@@ -1159,7 +1182,7 @@
     const today = todayISO();
     if (lsGet(K.notified, '') === today) return;
     lsSet(K.notified, today);
-    const n = forecast().rows.length;
+    const n = visibleForecast().rows.length;
     const msg = n ? `⏰ ถึงเวลาเบิกสินค้า • แนะนำเบิก ${n} รายการ (ถึง ${settings().winEnd} น.)` : '⏰ ถึงเวลาเบิกสินค้า • ตอนนี้สต็อกพอ';
     toast(msg, 8000);
     try { beepSuccess(); } catch (e) {}
@@ -1250,7 +1273,7 @@
         const nm = r.name + (r.note ? ` (${r.note})` : '');
         c.fillText(wrapLines(c, nm, cx.price - cx.name - 110, 1)[0] || '', cx.name, y + 38);
         c.textAlign = 'right';
-        c.fillText(r.price === 0 ? 'แถม' : fmtPrice(r.price), cx.price, y + 38);
+        c.fillText(r.price === 0 ? (/ชำรุด/.test(r.note || '') ? '0' : 'แถม') : fmtPrice(r.price), cx.price, y + 38);
         c.fillText(`${fmtQty(r.qty)} ${r.unit || ''}`.trim(), cx.qty + 40, y + 38);
         c.font = `700 28px ${font}`; c.fillText(money(r.amount), cx.amt, y + 38);
         c.strokeStyle = LINE; c.lineWidth = 1; c.beginPath(); c.moveTo(PAD, y + ROW - 0.5); c.lineTo(W - PAD, y + ROW - 0.5); c.stroke();
@@ -1357,7 +1380,7 @@
     renderHubToolbar: renderToolbar,
     renderHubRestockPanel: renderRestockPanel,
     hubSetCfg,
-    hubSetRestockQty, hubSaveRequisition, hubSetRestockUnit, hubExtraSet, hubExtraRemove, hubExtraAdd, hubExtraPick,
+    hubSetRestockQty, hubSaveRequisition, hubSkipRestock, hubSetRestockUnit, hubExtraSet, hubExtraRemove, hubExtraAdd, hubExtraPick,
     copyRestockText,
     printRestock,
     openRestockImage,

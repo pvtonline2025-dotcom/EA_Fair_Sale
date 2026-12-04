@@ -220,3 +220,7 @@
 .hub-req-add .hub-qty { border-radius: 0; height: 42px; }
 .hub-req-add .hub-unit { height: 42px; }
 .hub-req-addbtn { height: 42px; border-radius: 0 !important; padding: 0 16px; }
+
+/* บันทึกใบเบิก */
+.hub-req-save { background: #059669 !important; border-color: #059669 !important; color: #fff !important; border-radius: 0 !important; }
+.hub-req-saved { align-self: center; font-size: 12.5px; font-weight: 700; color: var(--hub-muted, #94a3b8); }

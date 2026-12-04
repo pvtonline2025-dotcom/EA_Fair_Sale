@@ -18,26 +18,93 @@
   const $ = id => document.getElementById(id);
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (_) { return []; } }
-  function save(a) { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 80))); } catch (_) {} }
+  // บันทึกในเครื่อง + ส่งขึ้นฐานข้อมูล (V22) ให้ทุกเครื่องเห็นใบเบิกเดียวกัน
+  const pushed = new Map();   // id -> JSON ที่ส่งขึ้นแล้ว
+  function save(a, touchIds) {
+    const now = new Date().toISOString();
+    (touchIds || []).forEach(id => { const r = a.find(x => x.id === id); if (r) r.updatedAt = now; });
+    try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 80))); } catch (_) {}
+    push(a);
+  }
+  let cloud = 'unknown';
+  const missing = e => /ea_requisition|PGRST20[25]|42P01|42883|does not exist|schema cache/i.test(`${e?.code || ''} ${e?.message || ''}`);
+  async function push(a) {
+    const c = sb(); if (!c || cloud === 'off' || !navigator.onLine) return;
+    for (const r of (a || load()).slice(0, 80)) {
+      if (!r.updatedAt) r.updatedAt = r.createdAt || new Date().toISOString();
+      const j = JSON.stringify(r);
+      if (pushed.get(r.id) === j) continue;
+      const { error } = await c.rpc('ea_requisition_save', { p: { id: r.id, no: r.no, status: r.status, data: r } });
+      if (error) { if (missing(error)) cloud = 'off'; return; }
+      pushed.set(r.id, j);
+    }
+  }
+  let syncing = null;
+  function sync() {
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const c = sb(); if (!c || !navigator.onLine) return;
+      const { data, error } = await c.from('ea_requisitions').select('id,data').order('created_at', { ascending: false }).limit(80);
+      if (error) { cloud = missing(error) ? 'off' : 'offline'; return; }
+      cloud = 'on';
+      const local = load();
+      const byId = new Map(local.map(r => [r.id, r]));
+      let changed = false;
+      for (const row of data || []) {
+        const srv = row.data; if (!srv || !srv.id) continue;
+        const loc = byId.get(srv.id);
+        if (!loc || String(srv.updatedAt || '') > String(loc.updatedAt || '')) { byId.set(srv.id, srv); changed = true; }
+        pushed.set(srv.id, JSON.stringify(byId.get(srv.id) === srv ? srv : loc));
+      }
+      const merged = [...byId.values()].sort((x, y) => String(y.createdAt || '').localeCompare(String(x.createdAt || '')));
+      if (changed) { try { localStorage.setItem(KEY, JSON.stringify(merged.slice(0, 80))); } catch (_) {} }
+      await push(merged);   // ใบที่มีแค่ในเครื่องนี้ → ส่งขึ้น
+      if (changed) {
+        const s = st();
+        if ($('reqRecvDialog')?.open && form && !form.reqId) { const p = merged.find(isOpen); if (p) { form.reqId = p.id; form.rows = rowsFrom(p); } render(); }
+        else if (!document.querySelector('dialog[open]') && (s?.page === 'stock' || s?.page === 'lowStock')) window.render?.();
+      }
+    })().catch(() => {}).finally(() => { syncing = null; });
+    return syncing;
+  }
   function thDT(iso) { const d = new Date(iso); const p = n => String(n).padStart(2, '0'); return `${d.getDate()}/${d.getMonth() + 1} ${p(d.getHours())}:${p(d.getMinutes())}`; }
   function product(pid) { return (st()?.products || []).find(p => p.id === pid) || null; }
   const isOpen = r => r.status === 'sent' || r.status === 'partial';
   function pendingCount() { return load().filter(isOpen).length; }
 
   // ---------- บันทึกใบเบิก (เรียกจากหน้าใบเบิกตอนส่ง) ----------
-  function saveRequisition(items, note) {
+  // บันทึกใบเบิก: ถ้ามีใบของวันนี้ที่ยังไม่ได้รับของ → อัปเดตใบเดิม (ไม่สร้างซ้ำทุกครั้งที่กดแชร์/พิมพ์)
+  function saveRequisition(items, note, opts) {
     const now = new Date(); const p = n => String(n).padStart(2, '0');
-    const no = `REQ-${String(now.getFullYear()).slice(2)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`;
+    const day = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    const list = (items || []).filter(i => i.pid && i.qty > 0).map(i => ({ pid: i.pid, name: i.name, unit: i.unit || 'ชิ้น', stock_unit: i.stock_unit || '', qty: r3(i.qty), got: 0 }));
+    if (!list.length) return null;
     const a = load();
-    a.unshift({ id: 'rq' + Date.now().toString(36), no, createdAt: now.toISOString(), by: window.getStaffName?.() || st()?.terminal || '',
-      note: String(note || ''), items: (items || []).filter(i => i.pid && i.qty > 0).map(i => ({ pid: i.pid, name: i.name, unit: i.unit || 'ชิ้น', stock_unit: i.stock_unit || '', qty: r3(i.qty), got: 0 })),
-      status: 'sent', receipts: [] });
-    save(a);
+    const cd = r => { const d = new Date(r.createdAt); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+    // ใบเดิมที่อัปเดตได้: วันนี้ • ยังไม่ได้รับของ • (บันทึกอัตโนมัติ: แก้ล่าสุดไม่เกิน 3 ชม.)
+    const recent = x => opts?.update || (Date.now() - Date.parse(x.updatedAt || x.createdAt || 0) < 3 * 3600e3);
+    let r = opts?.forceNew ? null : a.find(x => x.status === 'sent' && !(x.receipts || []).length && cd(x) === day && recent(x));
+    if (r) { r.items = list; r.note = String(note || ''); r.by = window.getStaffName?.() || st()?.terminal || r.by; }
+    else {
+      r = { id: 'rq' + Date.now().toString(36), no: `REQ-${String(now.getFullYear()).slice(2)}${p(now.getMonth() + 1)}${p(now.getDate())}-${p(now.getHours())}${p(now.getMinutes())}`,
+        createdAt: now.toISOString(), by: window.getStaffName?.() || st()?.terminal || '', note: String(note || ''), items: list, status: 'sent', receipts: [] };
+      a.unshift(r);
+    }
+    save(a, [r.id]);
+    return r;
+  }
+
+  function todayOpenDraft() {
+    const now = new Date(); const p = n => String(n).padStart(2, '0');
+    const day = `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+    return load().find(x => { const d = new Date(x.createdAt); return x.status === 'sent' && !(x.receipts || []).length && `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` === day; }) || null;
   }
 
   // ---------- หน้ารับของ ----------
   let form = null;   // { reqId|null, rows:[{pid,name,unit,req,got,qty}], note, q }
   function openReceive(reqId) {
+    // ดึงใบเบิกจากเครื่องอื่นมาด้วย (ไม่รอ: เปิดหน้าก่อน แล้วอัปเดตเมื่อโหลดเสร็จ)
+    sync();
     const reqs = load();
     const pick = reqId ? reqs.find(r => r.id === reqId) : reqs.find(isOpen);
     form = { reqId: pick?.id || null, rows: pick ? rowsFrom(pick) : [], note: '', q: '' };
@@ -138,7 +205,7 @@
   function rqvClose(id) {
     if (!window.confirm('ปิดใบเบิกนี้? (รายการที่ยังไม่มา จะไม่ค้างรับต่อ)')) return;
     const a = load(); const r = a.find(x => x.id === id); if (!r) return;
-    r.status = 'closed'; r.closedAt = new Date().toISOString(); save(a);
+    r.status = 'closed'; r.closedAt = new Date().toISOString(); save(a, [r.id]);
     toast(`ปิดใบเบิก ${r.no} แล้ว`); openReceive();
   }
 
@@ -174,7 +241,7 @@
       const otherUnit = i => { const su = i.stock_unit || product(i.pid)?.unit || ''; return !!(su && i.unit && su !== i.unit); };
       const allIn = req.items.filter(i => i.qty > 0).every(i => otherUnit(i) ? (i.got || 0) > 0 : (i.got || 0) >= i.qty);
       req.status = allIn ? 'received' : 'partial';
-      save(a);
+      save(a, [req.id]);
     }
     window.saveLocalState?.();
     try { window.eaQuietRefresh?.(); } catch (_) {}
@@ -188,7 +255,12 @@
     }
   }
 
+  window.addEventListener('ea:data-refreshed', () => sync());
+  window.addEventListener('online', () => sync());
+  setTimeout(() => sync(), 3000);
+
   Object.assign(window, {
+    eaRequisitionSync: sync, eaRequisitionList: load, eaRequisitionTodayDraft: todayOpenDraft,
     eaSaveRequisition: saveRequisition, eaOpenReceive: openReceive, eaPendingReqCount: pendingCount,
     rqvPick: pickReq, rqvQty, rqvStep, rqvRemove, rqvSearch, rqvAdd, rqvAddFirst, rqvNoteSet, rqvClose, rqvConfirm
   });

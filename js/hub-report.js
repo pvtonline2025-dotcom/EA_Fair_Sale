@@ -14,7 +14,9 @@
     winStart: 'ea_hub_restock_start',
     winEnd: 'ea_hub_restock_end'
   };
-  const adjust = {};          // product_id -> qty edited by the user on the requisition list
+  // จำนวนเบิกที่แก้เอง → จำไว้ทั้งวันในเครื่อง (ปิดแอปแล้วไม่หาย)
+  const adjKey = () => { const d = new Date(); return `ea_restock_adj_${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const adjust = (() => { try { return JSON.parse(localStorage.getItem(adjKey()) || '{}') || {}; } catch (_) { return {}; } })();
   let showQr = false;
 
   function lsGet(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -271,9 +273,11 @@
           <div class="hub-hint">คำนวณจากความเร็วการขายวันนี้ × ชั่วโมงที่เหลือถึงปิดร้าน${cfg.tomorrow ? ' + ขายพรุ่งนี้ทั้งวัน' : ''} + สต็อกขั้นต่ำ − คงเหลือ • แก้จำนวนและหน่วยได้ (เช่น เปลี่ยนเป็น แพ็ค / ลัง)</div>
           ${addFormHtml()}
           <div class="hub-actions">
+            <button type="button" class="hub-btn hub-req-save" onclick="hubSaveRequisition()">💾 บันทึกใบเบิก</button>
             <button type="button" class="hub-btn hub-btn-img" onclick="openRestockImage()">📷 ใบเบิกเป็นรูป (ส่ง LINE)</button>
             <button type="button" class="hub-btn-ghost" onclick="copyRestockText()">📋 คัดลอกข้อความ</button>
             <button type="button" class="hub-btn-ghost" onclick="printRestock()">🖨️ พิมพ์</button>
+            <span id="hubReqSaved" class="hub-req-saved">${(() => { const r = (window.eaRequisitionList?.() || [])[0]; if (!r) return 'ยังไม่ได้บันทึกใบเบิกวันนี้'; const d = new Date(r.createdAt), t = new Date(); return d.toDateString() === t.toDateString() ? `บันทึกแล้ว ${r.no}${r.updatedAt ? ` • ${new Date(r.updatedAt).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.` : ''}` : 'ยังไม่ได้บันทึกใบเบิกวันนี้'; })()}</span>
           </div>
         ` : (resvLines().length ? `
           ${addFormHtml()}
@@ -295,6 +299,25 @@
   function hubSetRestockQty(id, v) {
     const n = Math.max(0, Math.round((Number(v) || 0) * 1000) / 1000);
     adjust[id] = n;
+    try { localStorage.setItem(adjKey(), JSON.stringify(adjust)); } catch (_) {}
+  }
+
+  // ---- บันทึกใบเบิก (ไว้ "รับของตามใบเบิก" ได้ทุกเครื่อง) ----
+  function saveReqFromList(list, silent, opts) {
+    const items = (list || restockList()).filter(r => !r.extra || r.pid).map(r => ({ pid: r.extra ? r.pid : r.id, name: r.name, unit: r.unit, stock_unit: r.stock_unit || '', qty: Number(r.qty) }));
+    const req = window.eaSaveRequisition?.(items, getRestockNote(), opts);
+    if (!silent) toast(req ? `💾 บันทึกใบเบิก ${req.no} แล้ว (${req.items.length} รายการ) • ของมาถึงกด "📥 รับตามใบเบิก"` : 'ยังไม่มีรายการเบิก (สินค้าที่อยู่ในระบบ)', 4500);
+    if (req) { const b = document.getElementById('hubReqSaved'); if (b) b.textContent = `บันทึกแล้ว ${req.no} • ${new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.`; }
+    return req;
+  }
+  function hubSaveRequisition() {
+    document.activeElement?.blur?.();
+    setTimeout(() => {
+      const d = window.eaRequisitionTodayDraft?.();
+      if (!d) { saveReqFromList(null, false, { forceNew: true }); return; }
+      const upd = window.confirm(`วันนี้มีใบเบิก ${d.no} ที่ยังไม่ได้รับของ\n\nตกลง = อัปเดตใบเดิม (แก้รายการ/จำนวน)\nยกเลิก = สร้างใบเบิกใหม่อีกใบ`);
+      saveReqFromList(null, false, upd ? { update: true } : { forceNew: true });
+    }, 30);
   }
 
   function restockList() {
@@ -336,7 +359,7 @@
       ta.remove();
     }
   }
-  function copyRestockText() { copyText(restockText(), '📋 คัดลอกใบเบิกแล้ว • วางในแชท LINE ได้เลย'); }
+  function copyRestockText() { copyText(restockText(), '📋 คัดลอกใบเบิกแล้ว • วางในแชท LINE ได้เลย'); saveReqFromList(null, true); }
 
   // =========================================================
   // ใบเบิกเป็นรูปภาพ (PNG) — แชร์ไป LINE / บันทึกรูป / คัดลอกรูป
@@ -585,7 +608,7 @@
     // เก็บใบเบิกที่ส่งแล้ว ไว้ใช้ "รับของตามใบเบิก" (ครั้งเดียวต่อการเปิดรูป)
     if (restockImg && !restockImg.reqSaved && restockImg.list?.length) {
       restockImg.reqSaved = true;
-      window.eaSaveRequisition?.(restockImg.list.filter(r => !r.extra || r.pid).map(r => ({ pid: r.extra ? r.pid : r.id, name: r.name, unit: r.unit, stock_unit: r.stock_unit || '', qty: Number(r.qty) })), getRestockNote());
+      saveReqFromList(restockImg.list, true);
     }
     const ids = restockImg?.resIds || [];
     if (!ids.length || restockImg.resMarked) return;
@@ -709,6 +732,7 @@
 
   function printRestock() {
     const list = restockList();
+    saveReqFromList(list, true);
     printHtml('ใบเบิกสินค้า', `
       <h1>ใบเบิกสินค้า – ${escapeHtml(shopName())}</h1>
       <div class="sub">${escapeHtml(dateTh())} เวลา ${escapeHtml(timeTh())} น.</div>
@@ -1333,7 +1357,7 @@
     renderHubToolbar: renderToolbar,
     renderHubRestockPanel: renderRestockPanel,
     hubSetCfg,
-    hubSetRestockQty, hubSetRestockUnit, hubExtraSet, hubExtraRemove, hubExtraAdd, hubExtraPick,
+    hubSetRestockQty, hubSaveRequisition, hubSetRestockUnit, hubExtraSet, hubExtraRemove, hubExtraAdd, hubExtraPick,
     copyRestockText,
     printRestock,
     openRestockImage,

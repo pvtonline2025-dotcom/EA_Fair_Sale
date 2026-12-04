@@ -11065,3 +11065,21 @@ html body .payment-method-toggle .pay-method-btn { min-width: 0; padding-left: 6
 .split-pay-qr { text-align: center; }
 .split-pay-qr img { width: 150px; height: 150px; background: #fff; padding: 8px; }
 .cbx-pay.split { background: rgba(168, 85, 247, .15); color: #c084fc; border-color: #a855f7; }
+
+/* เบิกเข้า / ขายไป (หน้าสต็อก) */
+.sf-switch { display: inline-flex; align-items: center; gap: 0; border: 1px solid #334155; }
+.sf-switch-label { padding: 0 10px; font-size: 12px; font-weight: 700; color: #94a3b8; }
+.sf-switch button { min-height: 34px; padding: 0 12px; border: 0; border-left: 1px solid #334155; border-radius: 0; background: transparent; color: inherit; font: inherit; font-size: 12.5px; font-weight: 800; cursor: pointer; }
+.sf-switch button.on { background: #0369a1; color: #fff; }
+.stock-table th.col-flow, .stock-table td.col-flow { text-align: center; white-space: nowrap; }
+.sf-num { font-weight: 900; font-size: 14px; font-variant-numeric: tabular-nums; }
+.sf-in { color: #38bdf8; }
+.sf-sold { color: #fbbf24; }
+.sf-zero, .sf-wait { color: #475569; font-weight: 700; }
+.sf-swap { display: block; font-size: 10.5px; font-weight: 700; color: #a78bfa; }
+.sf-card-line { display: flex; gap: 14px; margin-top: 4px; font-size: 12px; color: #94a3b8; }
+.sf-card-line .sf-swap { display: inline; margin-left: 4px; }
+html[data-color-mode="light"] .sf-switch, html[data-color-mode="light"] .sf-switch button { border-color: #cbd5e1; }
+html[data-color-mode="light"] .sf-in { color: #0369a1; }
+html[data-color-mode="light"] .sf-sold { color: #b45309; }
+html[data-color-mode="light"] .sf-zero { color: #94a3b8; }

@@ -12119,18 +12119,25 @@ function getSortIndicator(columnKey){
   return '<span class="sort-icon" style="opacity:0.25;">⇅</span>';
 }
 
-// ---------- เบิกเข้า / ขายไป ต่อสินค้า (หน้าสต็อก) ----------
+// ---------- ยกมา / เบิกเข้า / ขายไป / ปรับ / คงเหลือ ต่อสินค้า (หน้าสต็อก) ----------
+// คิดจากประวัติสต็อก (ea_stock_movements) ทุกรายการในช่วงที่เลือก:
+//   ยกมา + เบิกเข้า − ขายไป ± เปลี่ยนสินค้า ± ปรับ = คงเหลือ
 const STOCK_FLOW_KEY = "ea_stock_flow_period";
-let stockFlowEvent = null;      // { key, at, map }
+let stockFlowCache = null;      // { key, at, map, local }
 let stockFlowLoading = false;
 function stockFlowPeriod(){
   let v = "event";
   try { v = localStorage.getItem(STOCK_FLOW_KEY) || "event"; } catch(_){}
   return v === "today" ? "today" : "event";
 }
+function stockFlowStart(){
+  if(stockFlowPeriod() === "today") return todayISO();
+  return (state.settings && state.settings.eventStartDate) || "";
+}
+function stockFlowKey(){ return stockFlowPeriod() + ":" + (stockFlowStart() || "all"); }
 function setStockFlowPeriod(v){
-  try { localStorage.setItem(STOCK_FLOW_KEY, v === "event" ? "event" : "today"); } catch(_){}
-  if(v === "event") loadStockFlowEvent(true);
+  try { localStorage.setItem(STOCK_FLOW_KEY, v === "today" ? "today" : "event"); } catch(_){}
+  loadStockFlow(true);
   renderStock();
 }
 function sfLocalDate(v){
@@ -12139,36 +12146,37 @@ function sfLocalDate(v){
   const d = new Date(t);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 }
-function sfMoveQty(m){ return Number(m.qty_change ?? m.quantity ?? m.qty ?? 0); }
-function sfIsSwap(m){ return /เปลี่ยนสินค้า/.test(String(m.note || "")); }
-function sfIsReceive(m){
-  return String(m.movement_type || "").toUpperCase() === "IN" && !/ยกเลิกบิล|เปลี่ยนสินค้า/.test(String(m.note || ""));
+function sfSigned(m){
+  const mt = String(m.movement_type || "").toUpperCase();
+  const raw = Number(m.qty_change ?? m.quantity ?? m.qty ?? 0) || 0;
+  if(mt === "SALE" || mt === "OUT") return -Math.abs(raw);
+  if(mt === "IN") return Math.abs(raw);
+  return raw;
 }
-function sfCancelled(x){ return !!(x && (x.is_cancelled === true || x.is_cancelled === "true" || x.status === "cancelled")); }
-function buildStockFlow(sales, items, moves){
+function buildStockFlow(moves){
   const map = {};
-  const g = id => map[id] || (map[id] = { inQty: 0, sold: 0, swap: 0 });
-  const ok = new Set();
-  (sales || []).forEach(x => { if(!sfCancelled(x)){ ok.add(x.id); if(x.sale_no) ok.add(x.sale_no); } });
-  (items || []).forEach(i => { if(i.product_id && ok.has(i.sale_id)) g(i.product_id).sold += Number(i.qty || 0); });
-  (moves || []).forEach(m => {
-    if(!m.product_id) return;
-    if(sfIsReceive(m)) g(m.product_id).inQty += Math.abs(sfMoveQty(m));
-    else if(sfIsSwap(m)) g(m.product_id).swap -= sfMoveQty(m);   // ลูกค้าเอาไปแทน = +, ลูกค้าคืน = −
+  const g = id => map[id] || (map[id] = { inQty: 0, sold: 0, swap: 0, adj: 0, sum: 0, firstBefore: null, n: 0 });
+  const list = (moves || []).filter(m => m && m.product_id)
+    .slice().sort((x, y) => String(x.created_at || "").localeCompare(String(y.created_at || "")));
+  list.forEach(m => {
+    const r = g(m.product_id);
+    const mt = String(m.movement_type || "").toUpperCase();
+    const note = String(m.note || "");
+    const q = sfSigned(m);
+    if(r.n === 0 && m.stock_before !== null && m.stock_before !== undefined && m.stock_before !== "") r.firstBefore = Number(m.stock_before);
+    r.n++;
+    r.sum += q;
+    if(/เปลี่ยนสินค้า/.test(note)) r.swap -= q;                       // + ลูกค้าเอาไปแทน / − ลูกค้าคืนมา
+    else if(mt === "SALE") r.sold += -q;
+    else if(mt === "IN" && /ยกเลิกบิล/.test(note)) r.sold -= q;        // ยกเลิกบิล = ขายลดลง
+    else if(mt === "IN") r.inQty += q;
+    else r.adj += q;                                                    // ตรวจนับ / เบิกออก / ชำรุด / ปรับยอด
   });
   return map;
 }
-function stockFlowToday(){
-  const today = todayISO();
-  const sales = todaySales();
-  const ids = new Set(); sales.forEach(x => { ids.add(x.id); if(x.sale_no) ids.add(x.sale_no); });
-  const items = (state.saleItems || []).filter(i => ids.has(i.sale_id));
-  const moves = (state.movements || []).filter(m => (m.movement_date || "").slice(0,10) === today || sfLocalDate(m.created_at) === today);
-  return buildStockFlow(sales, items, moves);
-}
 async function sfFetchAll(build){
   const out = [];
-  for(let from = 0; from < 50000; from += 1000){
+  for(let from = 0; from < 100000; from += 1000){
     const { data, error } = await build().range(from, from + 999);
     if(error) throw error;
     out.push(...(data || []));
@@ -12176,91 +12184,113 @@ async function sfFetchAll(build){
   }
   return out;
 }
-async function loadStockFlowEvent(force){
-  const start = (state.settings && state.settings.eventStartDate) || "";
-  const key = start || "all";
+function sfLocalMoves(){
+  const start = stockFlowStart();
+  return (state.movements || []).filter(m => !start || (sfLocalDate(m.created_at) || String(m.movement_date || "").slice(0,10)) >= start);
+}
+async function loadStockFlow(force){
+  const key = stockFlowKey();
   if(stockFlowLoading) return;
-  if(!force && stockFlowEvent && stockFlowEvent.key === key && Date.now() - stockFlowEvent.at < 60000) return;
+  if(!force && stockFlowCache && stockFlowCache.key === key && Date.now() - stockFlowCache.at < 60000) return;
   if(!sb || state.isOffline){
-    stockFlowEvent = { key, at: Date.now(), map: buildStockFlow(state.sales, state.saleItems, state.movements), local: true };
+    stockFlowCache = { key, at: Date.now(), moves: sfLocalMoves(), local: true };
     return;
   }
   stockFlowLoading = true;
   try {
-    const since = start ? `${start}T00:00:00+07:00` : "2000-01-01T00:00:00Z";
-    let sales;
+    const start = stockFlowStart();
+    const since = start ? new Date(`${start}T00:00:00`).toISOString() : "2000-01-01T00:00:00Z";
+    let moves;
     try {
-      sales = await sfFetchAll(() => { let q = sb.from("ea_sales").select("id,sale_no,sale_date,is_cancelled"); return start ? q.gte("sale_date", start) : q; });
+      moves = await sfFetchAll(() => sb.from("ea_stock_movements").select("id,product_id,movement_type,qty_change,stock_before,note,created_at").gte("created_at", since).order("created_at", { ascending: true }).order("id", { ascending: true }));
     } catch(_){
-      sales = await sfFetchAll(() => { let q = sb.from("ea_sales").select("id,sale_no,sale_date"); return start ? q.gte("sale_date", start) : q; });
+      moves = await sfFetchAll(() => sb.from("ea_stock_movements").select("*").gte("created_at", since).order("created_at", { ascending: true }));
     }
-    const [items, moves] = await Promise.all([
-      sfFetchAll(() => sb.from("ea_sale_items").select("sale_id,product_id,qty").gte("created_at", since)),
-      sfFetchAll(() => sb.from("ea_stock_movements").select("product_id,movement_type,qty_change,note,created_at").in("movement_type", ["IN", "ADJUST"]).gte("created_at", since))
-    ]);
-    stockFlowEvent = { key, at: Date.now(), map: buildStockFlow(sales, items, moves) };
+    stockFlowCache = { key, at: Date.now(), moves };
   } catch(e){
-    console.warn("stock flow (event) load failed:", e?.message || e);
-    stockFlowEvent = { key, at: Date.now(), map: buildStockFlow(state.sales, state.saleItems, state.movements), local: true };
+    console.warn("stock flow load failed:", e?.message || e);
+    stockFlowCache = { key, at: Date.now(), moves: sfLocalMoves(), local: true };
   } finally {
     stockFlowLoading = false;
     if(state.page === "stock") renderStock();
   }
 }
 function currentStockFlow(){
-  if(stockFlowPeriod() === "today") return stockFlowToday();
-  const start = (state.settings && state.settings.eventStartDate) || "";
-  if(!stockFlowEvent || stockFlowEvent.key !== (start || "all") || Date.now() - stockFlowEvent.at > 60000) loadStockFlowEvent(false);
-  return stockFlowEvent ? stockFlowEvent.map : null;
+  const key = stockFlowKey();
+  if(!stockFlowCache || stockFlowCache.key !== key || Date.now() - stockFlowCache.at > 60000) loadStockFlow(false);
+  if(!stockFlowCache || stockFlowCache.key !== key) return null;
+  // รวมรายการล่าสุดในเครื่องที่ยังไม่อยู่ในชุดที่ดึงมา (ขาย/รับเข้า หลังโหลด) ให้ยอดตรงกับสต็อกปัจจุบันเสมอ
+  const seen = new Set(stockFlowCache.moves.map(m => m.id).filter(Boolean));
+  const extra = stockFlowCache.local ? [] : sfLocalMoves().filter(m => m.id && !seen.has(m.id));
+  return buildStockFlow(extra.length ? stockFlowCache.moves.concat(extra) : stockFlowCache.moves);
+}
+function sfFmt(n){ n = Math.round(Number(n || 0) * 100) / 100; return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, "").replace(/\.$/, ""); }
+function sfRow(p){
+  const f = state.__stockFlow;
+  if(!f) return null;
+  const r = f[p.id] || { inQty: 0, sold: 0, swap: 0, adj: 0, sum: 0, firstBefore: null, n: 0 };
+  const cur = Number(p.stock_qty || 0);
+  const open = cur - r.sum;
+  const gap = r.firstBefore !== null ? Math.round((r.firstBefore - open) * 100) / 100 : 0;
+  return { ...r, cur, open, gap };
 }
 function stockFlowCell(p, kind){
-  const f = state.__stockFlow;
-  if(!f) return `<span class="sf-num sf-wait">…</span>`;
-  const r = f[p.id] || { inQty: 0, sold: 0, swap: 0 };
-  const fmt = n => Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
-  if(kind === "in") return r.inQty ? `<span class="sf-num sf-in">+${fmt(r.inQty)}</span>` : `<span class="sf-num sf-zero">0</span>`;
-  const sw = r.swap ? `<small class="sf-swap" title="ลูกค้าเปลี่ยนสินค้า (+ เอาไปแทน / − คืนมา)">เปลี่ยน ${r.swap > 0 ? "+" : ""}${fmt(r.swap)}</small>` : "";
-  return `${r.sold ? `<span class="sf-num sf-sold">${fmt(r.sold)}</span>` : `<span class="sf-num sf-zero">0</span>`}${sw}`;
+  const r = sfRow(p);
+  if(!r) return `<span class="sf-num sf-wait">…</span>`;
+  if(kind === "open"){
+    const warn = r.gap ? `<small class="sf-warn" title="สต็อกถูกแก้ตรงๆ โดยไม่มีประวัติ (เช่น แก้ในหน้าแก้ไขสินค้า) ต่างไป ${sfFmt(r.gap)}">⚠ แก้นอกประวัติ</small>` : "";
+    return `<span class="sf-num sf-open">${sfFmt(r.open)}</span>${warn}`;
+  }
+  if(kind === "in") return r.inQty ? `<span class="sf-num sf-in">+${sfFmt(r.inQty)}</span>` : `<span class="sf-num sf-zero">0</span>`;
+  if(kind === "adj"){
+    if(!r.adj) return `<span class="sf-num sf-zero">0</span>`;
+    return `<span class="sf-num ${r.adj > 0 ? 'sf-adj-plus' : 'sf-adj-minus'}" title="ปรับจากตรวจนับ / เบิกออก / ตัดชำรุด">${r.adj > 0 ? "+" : "−"}${sfFmt(Math.abs(r.adj))}</span>`;
+  }
+  const sw = r.swap ? `<small class="sf-swap" title="ลูกค้าเปลี่ยนสินค้า (+ เอาไปแทน / − คืนมา)">เปลี่ยน ${r.swap > 0 ? "+" : "−"}${sfFmt(Math.abs(r.swap))}</small>` : "";
+  return `${r.sold ? `<span class="sf-num sf-sold">${sfFmt(r.sold)}</span>` : `<span class="sf-num sf-zero">0</span>`}${sw}`;
 }
 function stockFlowSwitch(){
   const per = stockFlowPeriod();
   const start = (state.settings && state.settings.eventStartDate) || "";
   const evLabel = start ? `ทั้งงาน (ตั้งแต่ ${start.slice(8,10)}/${start.slice(5,7)})` : "ทั้งงาน";
   return `
-    <div class="sf-switch" role="group" aria-label="ช่วงเวลา เบิกเข้า / ขายไป">
-      <span class="sf-switch-label">เบิก / ขาย:</span>
+    <div class="sf-switch" role="group" aria-label="ช่วงเวลา">
+      <span class="sf-switch-label">ช่วง:</span>
       <button type="button" class="${per==='today'?'on':''}" onclick="setStockFlowPeriod('today')">วันนี้</button>
-      <button type="button" class="${per==='event'?'on':''}" onclick="setStockFlowPeriod('event')">${escapeHtml(evLabel)}${per==='event' && stockFlowLoading ? ' …' : ''}</button>
+      <button type="button" class="${per==='event'?'on':''}" onclick="setStockFlowPeriod('event')">${escapeHtml(evLabel)}</button>
     </div>`;
 }
 function stockFlowSummary(){
-  const f = state.__stockFlow;
   const per = stockFlowPeriod();
   const start = (state.settings && state.settings.eventStartDate) || "";
   const title = per === "today" ? "สรุปวันนี้" : (start ? `สรุปทั้งงาน (ตั้งแต่ ${start.slice(8,10)}/${start.slice(5,7)}/${Number(start.slice(0,4)) + 543})` : "สรุปทั้งงาน");
-  if(!f) return `<div class="sf-summary"><div class="sf-sum-title">${title}</div><div class="sf-sum-wait">กำลังรวมยอด…</div></div>`;
-  let inQ = 0, inV = 0, soldQ = 0, soldV = 0, swQ = 0, leftQ = 0, leftV = 0, nIn = 0, nSold = 0;
+  if(!state.__stockFlow) return `<div class="sf-summary"><div class="sf-sum-title">${title}</div><div class="sf-sum-wait">กำลังรวมยอด…</div></div>`;
+  const t = { open: 0, openV: 0, inQ: 0, inV: 0, sold: 0, soldV: 0, swap: 0, adj: 0, adjV: 0, cur: 0, curV: 0, warn: 0 };
   (state.products || []).forEach(p => {
+    const r = sfRow(p); if(!r) return;
     const price = Number(p.sale_price || 0);
-    const r = f[p.id];
-    const st = Math.max(0, Number(p.stock_qty || 0));
-    leftQ += st; leftV += st * price;
-    if(!r) return;
-    if(r.inQty){ inQ += r.inQty; inV += r.inQty * price; nIn++; }
-    if(r.sold){ soldQ += r.sold; soldV += r.sold * price; nSold++; }
-    swQ += r.swap || 0;
+    t.open += r.open; t.openV += r.open * price;
+    t.inQ += r.inQty; t.inV += r.inQty * price;
+    t.sold += r.sold; t.soldV += r.sold * price;
+    t.swap += r.swap;
+    t.adj += r.adj; t.adjV += r.adj * price;
+    t.cur += r.cur; t.curV += r.cur * price;
+    if(r.gap) t.warn++;
   });
-  const n = v => Number(v).toLocaleString("th-TH", { maximumFractionDigits: 2 });
-  const pct = inQ > 0 ? Math.round(soldQ / inQ * 100) : null;
+  const n = v => Number(Math.round(v * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+  const sg = v => `${v < 0 ? "−" : "+"}${n(Math.abs(v))}`;
+  const pct = (t.open + t.inQ) > 0 ? Math.round(t.sold / (t.open + t.inQ) * 100) : null;
   return `
     <div class="sf-summary">
-      <div class="sf-sum-title">${title}${per === "event" && stockFlowEvent && stockFlowEvent.local ? ' <small>(ข้อมูลในเครื่อง)</small>' : ''}</div>
+      <div class="sf-sum-title">${title}${stockFlowCache && stockFlowCache.local ? ' <small>(ข้อมูลในเครื่อง)</small>' : ''}${stockFlowLoading ? ' <small>กำลังอัปเดต…</small>' : ''}</div>
       <div class="sf-sum-grid">
-        <div class="sf-sum-box in"><span>เบิกเข้าทั้งหมด</span><strong>${n(inQ)} <small>หน่วย</small></strong><em>${nIn} รายการ • มูลค่า ฿${money(inV)}</em></div>
-        <div class="sf-sum-box sold"><span>ขายไปทั้งหมด</span><strong>${n(soldQ)} <small>หน่วย</small></strong><em>${nSold} รายการ • มูลค่า ฿${money(soldV)}${pct !== null ? ` • ${pct}% ของที่เบิก` : ''}${swQ ? ` • เปลี่ยน ${swQ > 0 ? '+' : ''}${n(swQ)}` : ''}</em></div>
-        <div class="sf-sum-box left"><span>คงเหลือตอนนี้</span><strong>${n(leftQ)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(leftV)}</em></div>
+        <div class="sf-sum-box open"><span>ยกมา</span><strong>${n(t.open)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(t.openV)}</em></div>
+        <div class="sf-sum-box in"><span>+ เบิกเข้า</span><strong>${n(t.inQ)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(t.inV)}</em></div>
+        <div class="sf-sum-box sold"><span>− ขายไป</span><strong>${n(t.sold)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(t.soldV)}${pct !== null ? ` • ${pct}%` : ''}${t.swap ? ` • เปลี่ยน ${sg(t.swap)}` : ''}</em></div>
+        <div class="sf-sum-box adj"><span>± ปรับ (นับ/ชำรุด)</span><strong>${t.adj ? sg(t.adj) : "0"} <small>หน่วย</small></strong><em>มูลค่า ${t.adjV < 0 ? "−" : ""}฿${money(Math.abs(t.adjV))}</em></div>
+        <div class="sf-sum-box left"><span>= คงเหลือ</span><strong>${n(t.cur)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(t.curV)}</em></div>
       </div>
-      <div class="sf-sum-note">จำนวนรวมทุกหน่วย (แพ็ค/ม้วน/ผืน/ชิ้น) • มูลค่าคิดจากราคาขายปัจจุบัน</div>
+      <div class="sf-sum-note">ยกมา + เบิกเข้า − ขายไป ${t.swap ? "− เปลี่ยนสินค้า " : ""}± ปรับ = คงเหลือ • จำนวนรวมทุกหน่วย (แพ็ค/ม้วน/ผืน/ชิ้น) • มูลค่าคิดจากราคาขายปัจจุบัน${t.warn ? ` • <b class="sf-warn-txt">⚠ ${t.warn} รายการมีการแก้สต็อกนอกประวัติ</b>` : ''}</div>
     </div>`;
 }
 window.setStockFlowPeriod = setStockFlowPeriod;
@@ -12298,7 +12328,7 @@ function renderStockCardItem(p){
             <strong style="font-size:16px;">${p.stock_qty}</strong>
             <span style="font-size:12px; color:#94a3b8; font-weight:600; margin-left:2px;">${escapeHtml(unitStr)}</span>
           </div>
-          <div class="sf-card-line"><span>เบิกเข้า ${stockFlowCell(p, 'in')}</span><span>ขายไป ${stockFlowCell(p, 'sold')}</span></div>
+          <div class="sf-card-line"><span>ยกมา ${stockFlowCell(p, 'open')}</span><span>เบิก ${stockFlowCell(p, 'in')}</span><span>ขาย ${stockFlowCell(p, 'sold')}</span><span>ปรับ ${stockFlowCell(p, 'adj')}</span></div>
         </div>
         <div class="stock-item-actions">
           <button class="mini-btn receive" onclick="quickReceive('${p.id}')">+ รับเข้า</button>
@@ -12329,8 +12359,10 @@ function renderStockTableRow(p){
         </a>
       </td>
       <td class="col-price"><strong style="color:#4ade80; font-size:14px; font-weight:900;">฿${money(p.sale_price)}</strong> <small style="color:#94a3b8; font-size:11px; font-weight:normal;">/ ${escapeHtml(unitStr)}</small></td>
+      <td class="col-flow">${stockFlowCell(p, 'open')}</td>
       <td class="col-flow">${stockFlowCell(p, 'in')}</td>
       <td class="col-flow">${stockFlowCell(p, 'sold')}</td>
+      <td class="col-flow">${stockFlowCell(p, 'adj')}</td>
       <td class="col-qty"><strong style="font-size:15px; color:${qtyColor}; font-weight:900;">${p.stock_qty}</strong> <span style="font-size:12px; color:#cbd5e1; font-weight:600; margin-left:3px;">${escapeHtml(unitStr)}</span></td>
       <td class="col-status">${statusForProduct(p)}</td>
       <td class="col-actions">
@@ -12442,7 +12474,7 @@ function renderStock(){
 
   const tableRowsHtml = pageItems.length 
     ? pageItems.map(renderStockTableRow).join("") 
-    : `<tr><td colspan="10" class="empty">ไม่พบสินค้าในหมวดนี้</td></tr>`;
+    : `<tr><td colspan="12" class="empty">ไม่พบสินค้าในหมวดนี้</td></tr>`;
 
   const tableHtml = `
     <div class="table-wrap">
@@ -12453,8 +12485,10 @@ function renderStock(){
             <th class="col-barcode">Barcode</th>
             <th class="col-name sortable" onclick="toggleStockTableSort('name')" title="คลิกเพื่อเรียงตามชื่อสินค้า">สินค้า ${getSortIndicator('name')}</th>
             <th class="col-price sortable" onclick="toggleStockTableSort('price')" title="คลิกเพื่อเรียงตามราคา">ราคา ${getSortIndicator('price')}</th>
+            <th class="col-flow" title="สต็อกตอนเริ่มช่วงที่เลือก">ยกมา</th>
             <th class="col-flow" title="รับเข้า / เบิกเข้าสต็อก (ไม่รวมคืนจากยกเลิกบิล และเปลี่ยนสินค้า)">เบิกเข้า</th>
-            <th class="col-flow" title="จำนวนที่ขายตามบิล (ไม่รวมบิลที่ยกเลิก)">ขายไป</th>
+            <th class="col-flow" title="ขายตามบิล (หักบิลที่ยกเลิกแล้ว)">ขายไป</th>
+            <th class="col-flow" title="ปรับจากตรวจนับ / เบิกออก / ตัดชำรุด">ปรับ</th>
             <th class="col-qty sortable" onclick="toggleStockTableSort('stock')" title="คลิกเพื่อเรียงตามสต็อกคงเหลือ">คงเหลือ ${getSortIndicator('stock')}</th>
             <th class="col-status">สถานะ</th>
             <th class="col-actions">จัดการ</th>

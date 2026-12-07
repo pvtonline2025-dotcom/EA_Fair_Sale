@@ -13001,6 +13001,8 @@ function openStockDetailModal(productId, targetDays = null, leadTimeDays = 1){
       `}
     </div>
 
+    <div id="sdFlow" class="sd-flow" data-pid="${prod.id}"><div class="sd-wait">กำลังรวมยอดรับเข้า / ขายออก / ใบเบิก…</div></div>
+
     <div class="modal-foot" style="margin-top:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button type="button" class="btn" style="background:linear-gradient(135deg, #0f766e 0%, #115e59 100%); color:#ffffff; border:1px solid #2dd4bf; font-weight:700;" onclick="closeStockDetailModal(); openBarcodePrintModal('${prod.id}')">
@@ -13046,6 +13048,162 @@ function openStockDetailModal(productId, targetDays = null, leadTimeDays = 1){
   if(!dialog.open){
     dialog.showModal();
   }
+  loadStockDetailFlow(prod.id);
+}
+
+// ---------- รายละเอียดสต็อก: รับเข้า / ขายออก / ปรับ / ใบเบิก (ทั้งงาน) ----------
+let sdFlowPeriod = "event";
+function sdSetPeriod(pid, v){ sdFlowPeriod = v === "all" ? "all" : "event"; loadStockDetailFlow(pid); }
+window.sdSetPeriod = sdSetPeriod;
+async function loadStockDetailFlow(pid){
+  const box = el("sdFlow");
+  if(!box || box.dataset.pid !== String(pid)) return;
+  const prod = productById(pid);
+  if(!prod) return;
+  const evStart = (state.settings && state.settings.eventStartDate) || "";
+  const start = sdFlowPeriod === "event" ? evStart : "";
+  const since = start ? new Date(`${start}T00:00:00`).toISOString() : "2000-01-01T00:00:00Z";
+  let moves = null, local = false;
+  if(sb && !state.isOffline){
+    try {
+      moves = await sfFetchAll(() => sb.from("ea_stock_movements").select("id,product_id,movement_type,qty_change,stock_before,stock_after,note,created_at").eq("product_id", pid).gte("created_at", since).order("created_at", { ascending: true }).order("id", { ascending: true }));
+      const seen = new Set(moves.map(m => m.id));
+      (state.movements || []).forEach(m => { if(m.product_id === pid && m.id && !seen.has(m.id) && String(m.created_at || "") >= since) moves.push(m); });
+    } catch(e){ console.warn("stock detail flow:", e?.message || e); moves = null; }
+  }
+  if(!moves){
+    local = true;
+    moves = (state.movements || []).filter(m => m.product_id === pid && String(m.created_at || "") >= since);
+  }
+  moves = moves.slice().sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")));
+  try { if(!local && typeof window.eaRequisitionSync === "function") await window.eaRequisitionSync(); } catch(_){}
+  const box2 = el("sdFlow");
+  if(!box2 || box2.dataset.pid !== String(pid)) return;
+  box2.innerHTML = stockDetailFlowHtml(prod, moves, { start, evStart, local });
+}
+function sdKind(m){
+  const mt = String(m.movement_type || "").toUpperCase();
+  const note = String(m.note || "");
+  if(/เปลี่ยนสินค้า/.test(note)) return "swap";
+  if(mt === "SALE") return "sale";
+  if(mt === "IN" && /ยกเลิกบิล/.test(note)) return "void";
+  if(mt === "IN") return "in";
+  if(mt === "OUT" && /\[ลงรายงาน/.test(note)) return "damage";
+  if(mt === "OUT") return "out";
+  return "adj";
+}
+const SD_KIND = {
+  in: { t: "📥 รับเข้า", c: "#38bdf8" }, sale: { t: "🛒 ขาย", c: "#fbbf24" }, void: { t: "↩️ คืน (ยกเลิกบิล)", c: "#94a3b8" },
+  swap: { t: "🔄 เปลี่ยนสินค้า", c: "#a78bfa" }, damage: { t: "⚠️ ชำรุด", c: "#f87171" }, out: { t: "📤 เบิกออก", c: "#f87171" }, adj: { t: "🔧 ปรับยอด/ตรวจนับ", c: "#f87171" }
+};
+function stockDetailFlowHtml(prod, moves, o){
+  const unit = String(prod.unit || "ชิ้น");
+  const f = (buildStockFlow(moves)[prod.id]) || { inQty: 0, sold: 0, swap: 0, adj: 0, sum: 0, firstBefore: null };
+  const cur = Number(prod.stock_qty || 0);
+  const open = cur - f.sum;
+  const price = Number(prod.sale_price || 0);
+  const n = v => sfFmt(v);
+  const sg = v => (v > 0 ? "+" : v < 0 ? "−" : "") + n(Math.abs(v));
+  const fd = iso => { const d = sfLocalDate(iso); return d ? `${d.slice(8,10)}/${d.slice(5,7)}` : "-"; };
+  const ft = iso => { const t = Date.parse(iso || ""); if(isNaN(t)) return ""; const d = new Date(t); return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; };
+
+  // รายวัน
+  const days = new Map();
+  let run = open;
+  moves.forEach(m => {
+    const d = sfLocalDate(m.created_at) || "-";
+    if(!days.has(d)) days.set(d, { d, open: run, inQ: 0, sold: 0, adj: 0, swap: 0 });
+    const r = days.get(d);
+    const q = sfSigned(m);
+    const k = sdKind(m);
+    if(k === "in") r.inQ += q;
+    else if(k === "sale") r.sold += -q;
+    else if(k === "void") r.sold -= q;
+    else if(k === "swap") r.swap -= q;
+    else r.adj += q;
+    run += q;
+    r.close = run;
+  });
+  const dayRows = [...days.values()];
+
+  // ใบเบิก
+  const reqStart = o.start || "";
+  const reqs = (typeof window.eaRequisitionList === "function" ? (window.eaRequisitionList() || []) : [])
+    .filter(r => r && r.status !== "deleted" && (!reqStart || String(r.createdAt || r.created_at || "").slice(0,10) >= reqStart || sfLocalDate(r.createdAt || r.created_at) >= reqStart))
+    .map(r => {
+      const it = (r.items || []).filter(i => i.pid === prod.id);
+      if(!it.length) return null;
+      const reqQ = it.reduce((a, i) => a + Number(i.qty || 0), 0);
+      const got = it.reduce((a, i) => a + Number(i.got || 0), 0);
+      const u = it[0].unit || unit;
+      return { no: r.no || r.id, at: r.createdAt || r.created_at || "", status: r.status, reqQ, got, u, other: String(u).trim() !== unit.trim() };
+    }).filter(Boolean)
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const same = reqs.filter(r => !r.other);
+  const reqTot = same.reduce((a, r) => a + r.reqQ, 0);
+  const gotTot = same.reduce((a, r) => a + r.got, 0);
+  const pending = same.reduce((a, r) => a + (["closed", "received"].includes(r.status) ? 0 : Math.max(0, r.reqQ - r.got)), 0);
+  const stTxt = s => s === "received" ? "รับครบ" : s === "partial" ? "รับบางส่วน" : s === "closed" ? "ปิดแล้ว" : s === "draft" ? "ร่าง" : "รอรับ";
+
+  const evLabel = o.evStart ? `ทั้งงาน (ตั้งแต่ ${o.evStart.slice(8,10)}/${o.evStart.slice(5,7)})` : "ทั้งงาน";
+  const gap = f.firstBefore !== null ? Math.round((f.firstBefore - open) * 100) / 100 : 0;
+  return `
+    <div class="sd-head">
+      <strong>📊 รับเข้า / ขายออก / ใบเบิก</strong>
+      <div class="sf-switch">
+        <button type="button" class="${sdFlowPeriod === 'event' ? 'on' : ''}" onclick="sdSetPeriod('${prod.id}','event')">${escapeHtml(evLabel)}</button>
+        <button type="button" class="${sdFlowPeriod === 'all' ? 'on' : ''}" onclick="sdSetPeriod('${prod.id}','all')">ทั้งหมด</button>
+      </div>
+    </div>
+    ${o.local ? `<div class="sd-note">ออฟไลน์: ใช้ข้อมูลที่มีในเครื่อง อาจไม่ครบ</div>` : ""}
+    <div class="sd-grid">
+      <div class="sd-box open"><span>ยกมา</span><strong>${n(open)}</strong><em>${escapeHtml(unit)}</em></div>
+      <div class="sd-box in"><span>+ รับเข้ารวม</span><strong>${n(f.inQty)}</strong><em>${escapeHtml(unit)} • ฿${money(f.inQty * price)}</em></div>
+      <div class="sd-box sold"><span>− ขายออกรวม</span><strong>${n(f.sold)}</strong><em>${escapeHtml(unit)} • ฿${money(f.sold * price)}${f.swap ? ` • เปลี่ยน ${sg(f.swap)}` : ""}</em></div>
+      <div class="sd-box adj"><span>± ปรับ (นับ/ชำรุด)</span><strong>${f.adj ? sg(f.adj) : "0"}</strong><em>${escapeHtml(unit)}</em></div>
+      <div class="sd-box left"><span>= คงเหลือ</span><strong>${n(cur)}</strong><em>${escapeHtml(unit)}</em></div>
+    </div>
+    ${gap ? `<div class="sd-warn">⚠ มีการแก้จำนวนสต็อกนอกประวัติ (เช่น แก้ในหน้าแก้ไขสินค้า) ต่างไป ${sg(gap)} ${escapeHtml(unit)}</div>` : ""}
+
+    <div class="sd-sec">
+      <div class="sd-sec-h"><strong>📋 ใบเบิก</strong><span>${reqs.length ? `${reqs.length} ใบ • ขอเบิกรวม <b>${n(reqTot)}</b> ${escapeHtml(unit)} • รับแล้ว <b>${n(gotTot)}</b>${pending ? ` • ค้างรับ <b class="sd-pend">${n(pending)}</b>` : ""}` : "ยังไม่มีใบเบิกของสินค้านี้"}</span></div>
+      ${reqs.length ? `<table class="sd-table">
+        <thead><tr><th>วันที่</th><th>เลขที่</th><th class="r">ขอเบิก</th><th class="r">รับแล้ว</th><th class="r">ค้าง</th><th>สถานะ</th></tr></thead>
+        <tbody>${reqs.map(r => `<tr>
+          <td>${fd(r.at)} ${ft(r.at)}</td><td>${escapeHtml(r.no)}</td>
+          <td class="r">${n(r.reqQ)} ${escapeHtml(r.u)}</td><td class="r">${n(r.got)}</td>
+          <td class="r">${["closed","received"].includes(r.status) ? "-" : n(Math.max(0, r.reqQ - r.got))}</td><td>${stTxt(r.status)}</td></tr>`).join("")}</tbody>
+      </table>` : ""}
+      ${reqs.some(r => r.other) ? `<div class="sd-note">บางใบเบิกเป็นหน่วยอื่น (เช่น ลัง) ไม่ได้รวมในยอดด้านบน</div>` : ""}
+    </div>
+
+    <div class="sd-sec">
+      <div class="sd-sec-h"><strong>📅 รายวัน</strong><span>${dayRows.length} วันที่มีความเคลื่อนไหว</span></div>
+      ${dayRows.length ? `<table class="sd-table">
+        <thead><tr><th>วันที่</th><th class="r">ยกมา</th><th class="r">รับเข้า</th><th class="r">ขาย</th><th class="r">ปรับ</th><th class="r">คงเหลือ</th></tr></thead>
+        <tbody>${dayRows.map(r => `<tr>
+          <td>${r.d === "-" ? "-" : `${r.d.slice(8,10)}/${r.d.slice(5,7)}/${Number(r.d.slice(0,4)) + 543}`}</td>
+          <td class="r">${n(r.open)}</td>
+          <td class="r sd-c-in">${r.inQ ? "+" + n(r.inQ) : "-"}</td>
+          <td class="r sd-c-sold">${r.sold ? n(r.sold) : "-"}${r.swap ? ` <small>(เปลี่ยน ${sg(r.swap)})</small>` : ""}</td>
+          <td class="r sd-c-adj">${r.adj ? sg(r.adj) : "-"}</td>
+          <td class="r"><b>${n(r.close)}</b></td></tr>`).join("")}</tbody>
+        <tfoot><tr><td>รวม</td><td class="r">${n(open)}</td><td class="r sd-c-in">+${n(f.inQty)}</td><td class="r sd-c-sold">${n(f.sold)}</td><td class="r sd-c-adj">${f.adj ? sg(f.adj) : "-"}</td><td class="r"><b>${n(cur)}</b></td></tr></tfoot>
+      </table>` : `<div class="sd-note">ไม่มีความเคลื่อนไหวในช่วงนี้</div>`}
+    </div>
+
+    <div class="sd-sec">
+      <div class="sd-sec-h"><strong>🕒 ประวัติทั้งหมด</strong><span>${moves.length} รายการ (ล่าสุดอยู่บน)</span></div>
+      ${moves.length ? `<div class="sd-scroll"><table class="sd-table">
+        <thead><tr><th>วันที่-เวลา</th><th>ประเภท</th><th class="r">จำนวน</th><th class="r">คงเหลือ</th><th>หมายเหตุ</th></tr></thead>
+        <tbody>${moves.slice().reverse().map(m => { const q = sfSigned(m); const k = SD_KIND[sdKind(m)]; const after = m.stock_after ?? ""; return `<tr>
+          <td>${fd(m.created_at)} ${ft(m.created_at)}</td>
+          <td style="color:${k.c}; font-weight:800;">${k.t}</td>
+          <td class="r" style="color:${q > 0 ? '#34d399' : '#f87171'}; font-weight:800;">${sg(q)}</td>
+          <td class="r">${after === "" || after === null ? "-" : n(after)}</td>
+          <td class="sd-note-td">${escapeHtml(m.note || "-")}</td></tr>`; }).join("")}</tbody>
+      </table></div>` : ""}
+    </div>`;
 }
 
 function closeStockDetailModal(){

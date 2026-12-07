@@ -11119,3 +11119,37 @@ html[data-color-mode="light"] .sf-open { color: #334155; }
 html[data-color-mode="light"] .sf-adj-plus { color: #047857; }
 html[data-color-mode="light"] .sf-adj-minus, html[data-color-mode="light"] .sf-sum-box.adj strong { color: #b91c1c; }
 html[data-color-mode="light"] .sf-warn, html[data-color-mode="light"] .sf-warn-txt { color: #b45309; }
+
+/* รายละเอียดสต็อก: รับเข้า / ขายออก / ใบเบิก (V2.25) */
+.sd-flow { margin-top: 14px; padding: 14px; border: 1px solid #334155; background: rgba(15,23,42,.6); display: flex; flex-direction: column; gap: 12px; }
+.sd-wait, .sd-note { color: #94a3b8; font-size: 12px; }
+.sd-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.sd-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.sd-box { display: flex; flex-direction: column; padding: 10px 12px; border: 1px solid #334155; border-left-width: 4px; }
+.sd-box span { font-size: 12px; font-weight: 800; color: #94a3b8; }
+.sd-box strong { font-size: 24px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.sd-box em { font-style: normal; font-size: 11.5px; color: #94a3b8; }
+.sd-box.open { border-left-color: #94a3b8; }
+.sd-box.in { border-left-color: #38bdf8; } .sd-box.in strong { color: #38bdf8; }
+.sd-box.sold { border-left-color: #fbbf24; } .sd-box.sold strong { color: #fbbf24; }
+.sd-box.adj { border-left-color: #f87171; } .sd-box.adj strong { color: #f87171; }
+.sd-box.left { border-left-color: #34d399; } .sd-box.left strong { color: #34d399; }
+.sd-warn { padding: 8px 10px; border: 1px solid #d97706; background: rgba(217,119,6,.1); color: #f59e0b; font-size: 12.5px; font-weight: 700; }
+.sd-sec { border-top: 1px solid #1e293b; padding-top: 10px; }
+.sd-sec-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px; }
+.sd-sec-h span { font-size: 12.5px; color: #cbd5e1; }
+.sd-pend { color: #f59e0b; }
+.sd-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.sd-table th { text-align: left; padding: 6px 8px; color: #94a3b8; font-weight: 800; border-bottom: 1px solid #334155; position: sticky; top: 0; background: #0f172a; }
+.sd-table td { padding: 6px 8px; border-bottom: 1px solid #1e293b; }
+.sd-table .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sd-table tfoot td { font-weight: 900; border-top: 2px solid #334155; }
+.sd-c-in { color: #38bdf8; } .sd-c-sold { color: #fbbf24; } .sd-c-adj { color: #f87171; }
+.sd-c-sold small { color: #a78bfa; }
+.sd-note-td { color: #cbd5e1; }
+.sd-scroll { max-height: 320px; overflow-y: auto; border: 1px solid #1e293b; }
+@media (max-width: 760px) { .sd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sd-box.left { grid-column: 1 / -1; } .sd-table { font-size: 11.5px; } }
+html[data-color-mode="light"] .sd-flow { background: #fff; border-color: #cbd5e1; }
+html[data-color-mode="light"] .sd-box, html[data-color-mode="light"] .sd-table th, html[data-color-mode="light"] .sd-table td { border-color: #e2e8f0; }
+html[data-color-mode="light"] .sd-table th { background: #f8fafc; }
+html[data-color-mode="light"] .sd-sec-h span, html[data-color-mode="light"] .sd-note-td { color: #334155; }

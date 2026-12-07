@@ -14747,7 +14747,7 @@ function renderPhysicalAuditPage(){
       </div>
 
       <!-- Discrepancy & Reconciliation Table -->
-      <div class="audit-table-wrap" style="max-height: 52vh; margin-bottom:16px;">
+      <div class="audit-table-wrap audit-table-wrap--full" style="margin-bottom:16px;">
         <table class="audit-table audit-table--page">
           <thead>
             <tr>
@@ -14941,7 +14941,7 @@ function renderStockAuditModalContent(){
       </div>
 
       <!-- Audit Items Table -->
-      <div class="audit-table-wrap">
+      <div class="audit-table-wrap audit-table-wrap--full">
         <table class="audit-table">
           <thead>
             <tr>

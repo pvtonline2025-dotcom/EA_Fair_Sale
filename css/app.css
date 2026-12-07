@@ -11153,3 +11153,6 @@ html[data-color-mode="light"] .sd-flow { background: #fff; border-color: #cbd5e1
 html[data-color-mode="light"] .sd-box, html[data-color-mode="light"] .sd-table th, html[data-color-mode="light"] .sd-table td { border-color: #e2e8f0; }
 html[data-color-mode="light"] .sd-table th { background: #f8fafc; }
 html[data-color-mode="light"] .sd-sec-h span, html[data-color-mode="light"] .sd-note-td { color: #334155; }
+
+/* หน้าตรวจนับ: แสดงยาวทั้งหน้า ไม่เลื่อนในกรอบ (V2.25.1) */
+html body .audit-table-wrap.audit-table-wrap--full { max-height: none !important; overflow-y: visible !important; }

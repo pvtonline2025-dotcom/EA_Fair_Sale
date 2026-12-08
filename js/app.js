@@ -12347,7 +12347,7 @@ function renderStockTableRow(p){
 
   return `
     <tr>
-      <td class="col-code"><span style="color:#94a3b8; font-weight:700; font-family:monospace; font-size:12px;">${escapeHtml(p.product_code)}</span></td>
+      <td class="col-code"><span style="color:#94a3b8; font-weight:700; font-family:monospace; font-size:12px;">${escapeHtml(p.product_code)}</span>${p.barcode ? `<a href="javascript:void(0)" class="code-bc" onclick="openBarcodePrintModal('${p.id}')" title="พิมพ์บาร์โค้ด">🖨️ ${escapeHtml(p.barcode)}</a>` : ''}</td>
       <td class="col-barcode">
         <a href="javascript:void(0)" onclick="openBarcodePrintModal('${p.id}')" class="barcode-value" style="display:inline-flex; align-items:center; gap:4px; text-decoration:none; cursor:pointer; background:#1e293b; color:#38bdf8; border:1px solid #334155; padding:2px 7px; border-radius:6px; font-size:11.5px; font-family:monospace;" title="คลิกเพื่อพิมพ์บาร์โค้ดสินค้านี้ 🖨️">
           ${escapeHtml(p.barcode||"-")} <span style="font-size:10px; opacity:0.85;">🖨️</span>
@@ -14751,15 +14751,15 @@ function renderPhysicalAuditPage(){
         <table class="audit-table audit-table--page">
           <thead>
             <tr>
-              <th style="width:75px;">รหัส</th>
+              <th class="aud-c-code" style="width:75px;">รหัส</th>
               <th>สินค้า / Barcode</th>
-              <th style="width:100px; text-align:right;">ราคาขาย</th>
-              <th style="width:110px; text-align:center;">ยอดในระบบ (Digital)</th>
-              <th style="width:200px; text-align:center;">ยอดนับจริง (Physical Count)</th>
-              <th style="width:120px; text-align:center;">ผลต่างจำนวน (Diff)</th>
-              <th style="width:110px; text-align:right;">ผลต่างมูลค่า</th>
-              <th style="width:110px; text-align:center;">สถานะ</th>
-              <th style="width:70px; text-align:center;">รีเซ็ต</th>
+              <th class="aud-c-price" style="width:100px; text-align:right;">ราคาขาย</th>
+              <th style="width:100px; text-align:center;">ยอดระบบ</th>
+              <th style="width:200px; text-align:center;">ยอดนับจริง</th>
+              <th style="width:100px; text-align:center;">ผลต่าง</th>
+              <th style="width:100px; text-align:right;">มูลค่าต่าง</th>
+              <th class="aud-c-st" style="width:100px; text-align:center;">สถานะ</th>
+              <th class="aud-c-reset" style="width:70px; text-align:center;">รีเซ็ต</th>
             </tr>
           </thead>
           <tbody>
@@ -14772,16 +14772,16 @@ function renderPhysicalAuditPage(){
 
               return `
                 <tr class="${rowClass}${state.auditTouched[p.id] ? ' is-counted' : ' is-untouched'}">
-                  <td><code style="color:#94a3b8; font-size:12px;">${escapeHtml(p.product_code || "-")}</code></td>
+                  <td class="aud-c-code"><code style="color:#94a3b8; font-size:12px;">${escapeHtml(p.product_code || "-")}</code></td>
                   <td>
                     <div style="font-weight:700; color:#f1f5f9; font-size:13.5px;">${escapeHtml(p.product_name)}${Number(p.stock_qty || 0) <= 0 && !state.auditTouched[p.id] ? ` <button type="button" class="aud-skip-btn" onclick="auditSkipProduct('${p.id}')" title="ของหมดแล้ว ไม่เบิกเพิ่ม • ไม่ต้องนับทุกวัน">🚫 ไม่ต้องนับ</button>` : ''}</div>
                     ${window.eaAuditRemoteLine ? window.eaAuditRemoteLine(p) : ''}
                     ${state.auditTouched[p.id] && Number(state.auditSoldDuring?.[p.id] || 0) ? `<div class="audit-sold-during">🛒 ${Number(state.auditSoldDuring[p.id]) > 0 ? `ขายระหว่างนับ ${Number(state.auditSoldDuring[p.id])}` : `รับเข้าระหว่างนับ ${-Number(state.auditSoldDuring[p.id])}`} ${escapeHtml(p.unit || 'ชิ้น')} • ปรับยอดนับให้แล้ว</div>` : ''}
                     <div style="font-size:11px; color:#64748b; font-family:monospace; margin-top:2px;">
-                      🏷️ ${escapeHtml(p.barcode || "-")} • ${escapeHtml(p.category || "ทั่วไป")}
+                      <span class="aud-code-inline">${escapeHtml(p.product_code || "-")} • </span>🏷️ ${escapeHtml(p.barcode || "-")} • ${escapeHtml(p.category || "ทั่วไป")}
                     </div>
                   </td>
-                  <td style="text-align:right; font-weight:700; color:#cbd5e1;">฿${money(auditUnitPrice(p))}</td>
+                  <td class="aud-c-price" style="text-align:right; font-weight:700; color:#cbd5e1;">฿${money(auditUnitPrice(p))}</td>
                   <td style="text-align:center;">
                     <span class="aud-sys">${item.sysQty} <small>${escapeHtml(p.unit||"ชิ้น")}</small></span>
                   </td>
@@ -14791,7 +14791,7 @@ function renderPhysicalAuditPage(){
                       <button type="button" class="audit-step-btn" onclick="stepAuditCount('${p.id}', -1)" title="ลด 1">−</button>
                       <input type="text" class="audit-count-input" value="${item.countQty}" inputmode="tel" title="พิมพ์สูตรได้ เช่น 10+10+6" onfocus="this.select()" oninput="updateAuditCount('${p.id}', this.value, false)" onchange="updateAuditCount('${p.id}', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
                       <button type="button" class="audit-step-btn" onclick="stepAuditCount('${p.id}', 1)" title="เพิ่ม 1">+</button>
-                      <button type="button" class="audit-step-btn" style="width:auto; padding:0 6px; font-size:11px;" onclick="stepAuditCount('${p.id}', 5)" title="เพิ่ม 5">+5</button>
+                      <button type="button" class="audit-step-btn aud-plus5" style="width:auto; padding:0 6px; font-size:11px;" onclick="stepAuditCount('${p.id}', 5)" title="เพิ่ม 5">+5</button>
                     </div>
                   </td>
                   <td style="text-align:center;">
@@ -14800,12 +14800,12 @@ function renderPhysicalAuditPage(){
                   <td style="text-align:right; font-weight:800; color:${item.diffVal === 0 ? '#34d399' : (item.diffVal > 0 ? '#38bdf8' : '#fb7185')};">
                     ${item.diffVal > 0 ? '+' : ''}฿${money(item.diffVal)}
                   </td>
-                  <td style="text-align:center;">
+                  <td class="aud-c-st" style="text-align:center;">
                     ${!state.auditTouched[p.id] ? '<span class="aud-st none">ยังไม่นับ</span>' :
                       item.diff === 0 ? '<span class="aud-st ok">✓ ตรงกัน</span>' :
                       (item.diff > 0 ? '<span class="aud-st plus">เกินสต็อก</span>' : '<span class="aud-st minus">ขาดสต็อก</span>')}
                   </td>
-                  <td style="text-align:center;">
+                  <td class="aud-c-reset" style="text-align:center;">
                     ${isDiff ? `<button type="button" class="mini-btn" onclick="resetAuditProductToSystem('${p.id}')" title="คืนค่ายอดนับให้ตรงระบบ">คืนค่า</button>` : `<span style="color:#64748b; font-size:11px;">-</span>`}
                   </td>
                 </tr>

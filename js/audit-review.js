@@ -10,7 +10,8 @@
  *   ✏️ แก้ผลต่าง (เช่น แกะกระสอบแล้วขาดจริง 1 ไม่ใช่ 2)
  *   🔁 นับใหม่ตอนนี้ (ใส่ยอดนับจริง → คำนวณผลต่างกับสต็อกตอนนี้)
  *   ✖ นับพลาด (ปิดรายการ ไม่ปรับสต็อก)
- * เก็บรายการไว้ในเครื่องแท็บเล็ตหลัก (localStorage) • ยอดนับพิมพ์เป็นสูตรได้ เช่น 10+10+6 หรือ 2x10+6
+ * เก็บในเครื่อง (localStorage) + ซิงก์ขึ้นฐานข้อมูล (V23: ea_audit_sync) → ทุกเครื่องเห็นตรงกัน
+ * ยอดนับพิมพ์เป็นสูตรได้ เช่น 10+10+6 หรือ 2x10+6
  */
 (function () {
   const KEY = 'ea_audit_review';
@@ -40,11 +41,137 @@
 
   // ---------- ที่เก็บรายการรอตรวจสอบ ----------
   function load() { try { return JSON.parse(localStorage.getItem(KEY) || '[]') || []; } catch (_) { return []; } }
-  function save(a) { try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 600))); } catch (_) {} }
+  function save(a, changed) {
+    try { localStorage.setItem(KEY, JSON.stringify(a.slice(0, 600))); } catch (_) {}
+    const ids = (changed || []).map(x => (typeof x === 'string' ? x : x?.id)).filter(Boolean);
+    if (ids.length) markDirty('r', ids);
+  }
+  const touch = x => { x.updatedAt = new Date().toISOString(); return x; };
   // ผลนับล่าสุดของแต่ละสินค้า (ใช้แสดงสถานะในหน้าสต็อก)
   const LAST_KEY = 'ea_audit_last';
   function lastMap() { try { return JSON.parse(localStorage.getItem(LAST_KEY) || '{}') || {}; } catch (_) { return {}; } }
-  function setLast(pid, result) { const m = lastMap(); m[pid] = { at: new Date().toISOString(), result }; try { localStorage.setItem(LAST_KEY, JSON.stringify(m)); } catch (_) {} }
+  function saveLastMap(m) { try { localStorage.setItem(LAST_KEY, JSON.stringify(m)); } catch (_) {} }
+  function setLast(pid, result) { const m = lastMap(); m[pid] = { at: new Date().toISOString(), result }; saveLastMap(m); markDirty('l', [pid]); }
+
+  // =========================================================
+  // ซิงก์ทุกเครื่อง (V23) • ข้อมูลที่แก้ล่าสุดชนะ
+  // =========================================================
+  const DIRTY_KEY = 'ea_audit_dirty';
+  const SEED_KEY = 'ea_audit_seeded_v23';
+  const isDemoBatch = b => /^batch-aud-00\d$/.test(String(b?.id || ''));
+  const isMissing = e => /PGRST202|PGRST205|could not find|schema cache|does not exist|404/i.test(`${e?.code || ''} ${e?.message || ''} ${e?.status || ''}`);
+  let ready = null;              // false = ยังไม่ได้รัน V23
+  function dirty() { try { const d = JSON.parse(localStorage.getItem(DIRTY_KEY) || '{}') || {}; return { r: d.r || [], l: d.l || [], b: d.b || [] }; } catch (_) { return { r: [], l: [], b: [] }; } }
+  function setDirty(d) { try { localStorage.setItem(DIRTY_KEY, JSON.stringify(d)); } catch (_) {} }
+  function markDirty(kind, ids) { const d = dirty(); d[kind] = [...new Set([...d[kind], ...ids])].slice(-2000); setDirty(d); schedulePush(); }
+  let pushT = null, pushing = null;
+  function schedulePush() { clearTimeout(pushT); pushT = setTimeout(() => { push(); }, 400); }
+  async function push() {
+    if (pushing) return pushing;
+    pushing = (async () => {
+      const c = sb(); if (!c || !navigator.onLine || ready === false) return false;
+      const d = dirty(); if (!d.r.length && !d.l.length && !d.b.length) return true;
+      const all = load(), lm = lastMap(), hist = st()?.auditBatchHistory || [];
+      const reviews = d.r.map(id => all.find(x => x.id === id)).filter(Boolean);
+      const last = {}; d.l.forEach(pid => { if (lm[pid]) last[pid] = lm[pid]; });
+      const batches = d.b.map(id => hist.find(b => b.id === id)).filter(b => b && !isDemoBatch(b));
+      const { error } = await c.rpc('ea_audit_sync', { p: { reviews, last, batches } });
+      if (error) { if (isMissing(error)) ready = false; console.warn('[audit sync] push', error.message || error); return false; }
+      ready = true;
+      // เอาออกจากคิวเฉพาะที่ไม่ถูกแก้ซ้ำระหว่างส่ง
+      const sentR = new Map(reviews.map(x => [x.id, x.updatedAt || ''])), sentL = new Map(Object.entries(last).map(([k, v]) => [k, v.at]));
+      const now = dirty(), all2 = load(), lm2 = lastMap();
+      now.r = now.r.filter(id => !(sentR.has(id) && (all2.find(x => x.id === id)?.updatedAt || '') === sentR.get(id)) && all2.some(x => x.id === id));
+      now.l = now.l.filter(pid => !(sentL.has(pid) && lm2[pid]?.at === sentL.get(pid)) && lm2[pid]);
+      now.b = now.b.filter(id => !d.b.includes(id));
+      setDirty(now);
+      return true;
+    })().finally(() => { pushing = null; });
+    return pushing;
+  }
+  let syncing = null, lastSync = 0;
+  async function sync(force) {
+    if (syncing) return syncing;
+    if (!force && Date.now() - lastSync < 8000) return false;
+    syncing = (async () => {
+      const c = sb(); if (!c || !navigator.onLine || ready === false) return false;
+      // ครั้งแรกหลังรัน V23: ส่งข้อมูลเดิมของเครื่องนี้ขึ้นไปก่อน
+      if (!localStorage.getItem(SEED_KEY)) {
+        const d = dirty();
+        d.r = [...new Set([...d.r, ...load().map(x => x.id)])];
+        d.l = [...new Set([...d.l, ...Object.keys(lastMap())])];
+        d.b = [...new Set([...d.b, ...(st()?.auditBatchHistory || []).filter(b => !isDemoBatch(b)).map(b => b.id)])];
+        setDirty(d);
+      }
+      const ok = await push();
+      if (ready === false) return false;
+      if (ok && !localStorage.getItem(SEED_KEY)) { try { localStorage.setItem(SEED_KEY, '1'); } catch (_) {} }
+      const since = new Date(Date.now() - 120 * 86400e3).toISOString();
+      const [rv, la, bt] = await Promise.all([
+        c.from('ea_audit_reviews').select('data').gte('updated_at', since).order('updated_at', { ascending: false }).limit(1500),
+        c.from('ea_audit_last').select('product_id,at,result').limit(10000),
+        c.from('ea_audit_batches').select('id,data').order('created_at', { ascending: false }).limit(300)
+      ]);
+      const err = rv.error || la.error || bt.error;
+      if (err) { if (isMissing(err)) ready = false; console.warn('[audit sync] pull', err.message || err); return false; }
+      ready = true; lastSync = Date.now();
+      let changed = false;
+      const dd = dirty();
+      // รายการรอตรวจสอบ
+      const local = load(); const byId = new Map(local.map(x => [x.id, x]));
+      (rv.data || []).forEach(row => {
+        const sx = row.data; if (!sx || !sx.id) return;
+        const lx = byId.get(sx.id);
+        if (!lx) { local.push(sx); byId.set(sx.id, sx); changed = true; return; }
+        if (dd.r.includes(sx.id)) return;   // เครื่องนี้แก้ไว้ยังไม่ได้ส่ง
+        if ((sx.updatedAt || '') > (lx.updatedAt || '')) { Object.keys(lx).forEach(k => delete lx[k]); Object.assign(lx, sx); changed = true; }
+      });
+      if (changed) { local.sort((a, b) => String(b.countedAt || '').localeCompare(String(a.countedAt || ''))); try { localStorage.setItem(KEY, JSON.stringify(local.slice(0, 600))); } catch (_) {} }
+      // ผลนับล่าสุด
+      const lm = lastMap(); let lmCh = false;
+      (la.data || []).forEach(r => {
+        const at = new Date(r.at).toISOString();
+        if (!lm[r.product_id] || String(lm[r.product_id].at || '') < at) { lm[r.product_id] = { at, result: r.result }; lmCh = true; }
+      });
+      if (lmCh) { saveLastMap(lm); changed = true; }
+      // ประวัติการตรวจนับ
+      const s = st();
+      if (s) {
+        let hist = Array.isArray(s.auditBatchHistory) ? s.auditBatchHistory : [];
+        const before = hist.length;
+        hist = hist.filter(b => !isDemoBatch(b));
+        const have = new Set(hist.map(b => b.id));
+        (bt.data || []).forEach(r => { if (r.data && !have.has(r.id)) { hist.push(r.data); have.add(r.id); } });
+        if (hist.length !== before || hist.some((b, i) => b !== s.auditBatchHistory[i])) {
+          hist.sort((a, b) => String(b.auditDate || '').localeCompare(String(a.auditDate || '')) || String(b.id).localeCompare(String(a.id)));
+          s.auditBatchHistory = hist; window.saveLocalState?.(); changed = true;
+        }
+      }
+      if (changed) rerenderAll();
+      return changed;
+    })().finally(() => { syncing = null; });
+    return syncing;
+  }
+  function rerenderAll() {
+    const s = st(); if (!s) return;
+    const a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value) return;   // กำลังพิมพ์อยู่ ไม่รีเฟรชหน้า
+    if (s.page === 'audit') window.renderPhysicalAuditPage?.();
+    else if (s.page === 'stock') window.renderStock?.();
+  }
+  function initSync() {
+    const c = sb();
+    let t = null; const later = () => { clearTimeout(t); t = setTimeout(() => sync(true), 600); };
+    try {
+      const ch = c?.channel('ea-audit-sync-live');
+      ['ea_audit_reviews', 'ea_audit_last', 'ea_audit_batches'].forEach(tb => ch?.on('postgres_changes', { event: '*', schema: 'public', table: tb }, later));
+      ch?.subscribe();
+    } catch (_) {}
+    setTimeout(() => sync(true), 1500);
+    setInterval(() => { if (!document.hidden && ['audit', 'stock'].includes(st()?.page)) sync(false); }, 30000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(false); });
+    window.addEventListener('online', () => sync(true));
+  }
   function statusCell(pid) {
     const pend = pendingList().find(x => x.pid === pid);
     if (pend) return `<button type="button" class="stk-audit is-review" onclick="eaOpenAuditReview()" title="กดเพื่อไปตรวจสอบ">รอตรวจสอบ<small>${pend.diff > 0 ? 'เกิน' : 'ขาด'} ${sign(pend.diff).replace('+', '')}</small></button>`;
@@ -84,20 +211,23 @@
     if (!window.confirm(msg)) return;
 
     const now = new Date();
+    await sync(true);
     const list = load();
+    const changedIds = [];
     const merged = s.auditRemoteMerged || {};
     for (const r of diffs) {
-      list.filter(x => x.status === 'review' && x.pid === r.p.id).forEach(x => { x.status = 'superseded'; x.resolvedAt = now.toISOString(); x.result = 'มีผลนับใหม่แทน'; });
+      list.filter(x => x.status === 'review' && x.pid === r.p.id).forEach(x => { x.status = 'superseded'; x.resolvedAt = now.toISOString(); x.result = 'มีผลนับใหม่แทน'; touch(x); changedIds.push(x.id); });
       const phones = Object.values(merged).filter(m => m.pid === r.p.id).map(m => `${fmt(m.qty)} (${m.who})`).join(' + ');
       list.unshift({
         id: 'rv' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
         pid: r.p.id, code: r.p.product_code || '', name: r.p.product_name, unit: r.p.unit || 'ชิ้น',
         price: window.auditUnitPrice ? window.auditUnitPrice(r.p) : Number(r.p.sale_price || 0),
         countedAt: now.toISOString(), sysQty: r.sys, countQty: r.cnt, diff: r.diff, origDiff: r.diff,
-        soldDuring: Number(s.auditSoldDuring?.[r.p.id] || 0), phones, by: who(), note: '', status: 'review'
+        soldDuring: Number(s.auditSoldDuring?.[r.p.id] || 0), phones, by: who(), note: '', status: 'review', updatedAt: now.toISOString()
       });
+      changedIds.push(list[0].id);
     }
-    save(list);
+    save(list, changedIds);
     matched.forEach(r => setLast(r.p.id, 'ok'));
     diffs.forEach(r => setLast(r.p.id, 'review'));
 
@@ -125,6 +255,7 @@
     };
     if (!Array.isArray(s.auditBatchHistory)) s.auditBatchHistory = [];
     s.auditBatchHistory.unshift(rec);
+    markDirty('b', [rec.id]);
 
     // เริ่มรอบนับใหม่
     s.auditSessionScanLogs = []; s.auditRecentScans = []; s.auditLastScanned = null;
@@ -165,12 +296,15 @@
 
   function find(id) { const a = load(); return { a, x: a.find(i => i.id === id) }; }
   function rerender() { const s = st(); if (s?.page === 'audit') window.renderPhysicalAuditPage?.(); }
-  function resolve(a, x, status, result) { setLast(x.pid, status); x.status = status; x.result = result; x.resolvedAt = new Date().toISOString(); x.resolvedBy = who(); save(a); rerender(); }
+  function resolve(a, x, status, result) { setLast(x.pid, status); x.status = status; x.result = result; x.resolvedAt = new Date().toISOString(); x.resolvedBy = who(); touch(x); save(a, [x]); rerender(); }
 
   async function reviewConfirm(id) {
-    const { a, x } = find(id); if (!x) return;
+    let { a, x } = find(id); if (!x) return;
     const p = product(x.pid); if (!p) { toast('ไม่พบสินค้านี้ในระบบแล้ว'); return; }
     await refresh();
+    await sync(true);
+    ({ a, x } = find(id)); if (!x) return;
+    if (x.status !== 'review') { toast(`รายการนี้ถูกจัดการจากอีกเครื่องแล้ว (${x.result || x.status})`, 5000); rerender(); return; }
     const p2 = product(x.pid) || p;
     const newQty = Math.max(0, r3(Number(p2.stock_qty || 0) + x.diff));
     if (!window.confirm(`ยืนยันปรับสต็อก "${x.name}"\n\nผลต่าง ${sign(x.diff)} ${x.unit}\nสต็อกตอนนี้ ${fmt(p2.stock_qty)} → ${fmt(newQty)} ${x.unit}`)) return;
@@ -189,7 +323,7 @@
     if (isNaN(d)) { toast('ใส่ตัวเลข เช่น -1 หรือ 2'); return; }
     x.diff = r3(d);
     if (x.diff === 0) { resolve(a, x, 'ok', 'ตรวจแล้วตรง (ไม่ปรับสต็อก)'); toast('ปิดรายการแล้ว • ตรงกับระบบ'); return; }
-    x.edited = true; save(a); rerender();
+    x.edited = true; touch(x); save(a, [x]); rerender();
   }
   async function reviewRecount(id) {
     const { a, x } = find(id); if (!x) return;
@@ -203,7 +337,7 @@
     x.recount = { at: new Date().toISOString(), cnt, sys: Number(p.stock_qty || 0) };
     x.diff = d;
     if (d === 0) { resolve(a, x, 'ok', `นับใหม่ ${fmt(cnt)} ตรงกับระบบ`); toast(`✅ นับใหม่ ${fmt(cnt)} ตรงกับระบบ • ปิดรายการแล้ว`); return; }
-    save(a); rerender();
+    touch(x); save(a, [x]); rerender();
     toast(`นับใหม่ ${fmt(cnt)} • ผลต่าง ${sign(d)} ${x.unit} • กด "ยืนยันปรับสต็อก" ถ้าถูกต้อง`, 5000);
   }
   function reviewDismiss(id) {
@@ -211,7 +345,7 @@
     if (!window.confirm(`ปิดรายการ "${x.name}" ว่านับพลาด/ตรงแล้ว?\n(ไม่ปรับสต็อก)`)) return;
     resolve(a, x, 'dismissed', 'นับพลาด • ไม่ปรับสต็อก');
   }
-  function reviewNote(id, v) { const { a, x } = find(id); if (!x) return; x.note = String(v || '').slice(0, 200); save(a); }
+  function reviewNote(id, v) { const { a, x } = find(id); if (!x) return; x.note = String(v || '').slice(0, 200); touch(x); save(a, [x]); }
 
   // =========================================================
   // หน้า "รอตรวจสอบ"
@@ -259,8 +393,9 @@
 
   // แทนปุ่มบันทึกเดิม (ปรับสต็อกทันที) ด้วย "บันทึกผลนับ"
   window.applyStockAuditAdjustments = saveCountResults;
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(initSync, 0)); else setTimeout(initSync, 0);
   Object.assign(window, {
-    eaAuditReviewCount: count, eaAuditStatusCell: statusCell, eaOpenAuditReview: openReview, eaRenderAuditReviewTab: renderTab, eaParseCountExpr: parseCountExpr,
+    eaAuditReviewCount: count, eaAuditStatusCell: statusCell, eaOpenAuditReview: openReview, eaRenderAuditReviewTab: renderTab, eaParseCountExpr: parseCountExpr, eaAuditSync: sync,
     auditReviewConfirm: reviewConfirm, auditReviewEditDiff: reviewEditDiff, auditReviewRecount: reviewRecount,
     auditReviewDismiss: reviewDismiss, auditReviewNote: reviewNote
   });

@@ -12282,7 +12282,13 @@ function stockFlowSummary(){
   const pct = (t.open + t.inQ) > 0 ? Math.round(t.sold / (t.open + t.inQ) * 100) : null;
   return `
     <div class="sf-summary">
-      <div class="sf-sum-title">${title}${stockFlowCache && stockFlowCache.local ? ' <small>(ข้อมูลในเครื่อง)</small>' : ''}${stockFlowLoading ? ' <small>กำลังอัปเดต…</small>' : ''}</div>
+      <div class="sf-sum-head">
+        <div class="sf-sum-title">${title}${stockFlowCache && stockFlowCache.local ? ' <small>(ข้อมูลในเครื่อง)</small>' : ''}${stockFlowLoading ? ' <small>กำลังอัปเดต…</small>' : ''}</div>
+        <div class="sf-sum-actions">
+          <button type="button" onclick="printStockFlowReport()">🖨️ พิมพ์ / PDF</button>
+          <button type="button" onclick="downloadStockFlowCSV()">⬇️ ดาวน์โหลด Excel</button>
+        </div>
+      </div>
       <div class="sf-sum-grid">
         <div class="sf-sum-box open"><span>ยกมา</span><strong>${n(t.open)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(t.openV)}</em></div>
         <div class="sf-sum-box in"><span>+ เบิกเข้า</span><strong>${n(t.inQ)} <small>หน่วย</small></strong><em>มูลค่า ฿${money(t.inV)}</em></div>
@@ -12294,6 +12300,145 @@ function stockFlowSummary(){
     </div>`;
 }
 window.setStockFlowPeriod = setStockFlowPeriod;
+// ---------- รายงานสรุป เบิกเข้า / ขายไป (พิมพ์ / ดาวน์โหลด) ----------
+function stockFlowMovesNow(){
+  if(!stockFlowCache || stockFlowCache.key !== stockFlowKey()) return null;
+  const seen = new Set(stockFlowCache.moves.map(m => m.id).filter(Boolean));
+  const extra = stockFlowCache.local ? [] : sfLocalMoves().filter(m => m.id && !seen.has(m.id));
+  return stockFlowCache.moves.concat(extra);
+}
+async function stockFlowReportData(){
+  let moves = stockFlowMovesNow();
+  if(!moves){ await loadStockFlow(true); moves = stockFlowMovesNow(); }
+  if(!moves) return null;
+  const per = stockFlowPeriod();
+  const start = stockFlowStart();
+  const flow = buildStockFlow(moves);
+  const prods = new Map((state.products || []).map(p => [p.id, p]));
+  const days = new Map();       // วันที่ → รวมทุกสินค้า
+  const pd = {};                // pid → { in: Map(day→qty), sold: Map(day→qty) }
+  moves.forEach(m => {
+    const p = prods.get(m.product_id); if(!p) return;
+    const d = sfLocalDate(m.created_at) || "-";
+    const k = sdKind(m); const q = sfSigned(m); const price = Number(p.sale_price || 0);
+    const day = days.get(d) || { d, inQ: 0, inV: 0, sold: 0, soldV: 0, adj: 0, adjV: 0, swap: 0 };
+    days.set(d, day);
+    const x = pd[p.id] || (pd[p.id] = { in: new Map(), sold: new Map() });
+    if(k === "in"){ day.inQ += q; day.inV += q * price; x.in.set(d, (x.in.get(d) || 0) + q); }
+    else if(k === "sale" || k === "void"){ day.sold -= q; day.soldV -= q * price; x.sold.set(d, (x.sold.get(d) || 0) - q); }
+    else if(k === "swap"){ day.swap -= q; }
+    else { day.adj += q; day.adjV += q * price; }
+  });
+  const rows = (state.products || []).map(p => {
+    const r = sfRow(p) || { open: 0, inQty: 0, sold: 0, adj: 0, swap: 0, cur: Number(p.stock_qty || 0), gap: 0 };
+    const f = flow[p.id] || {};
+    const price = Number(p.sale_price || 0);
+    return { p, price, unit: p.unit || "ชิ้น", open: r.open, inQ: f.inQty || 0, sold: f.sold || 0, adj: f.adj || 0, swap: f.swap || 0, cur: Number(p.stock_qty || 0), gap: r.gap,
+      inDays: [...(pd[p.id]?.in || new Map())].filter(([, v]) => v).sort(), soldDays: [...(pd[p.id]?.sold || new Map())].filter(([, v]) => v).sort() };
+  }).filter(r => r.open || r.inQ || r.sold || r.adj || r.cur)
+    .sort((a, b) => String(a.p.product_name).localeCompare(String(b.p.product_name), "th"));
+  const t = rows.reduce((a, r) => { a.open += r.open; a.openV += r.open * r.price; a.inQ += r.inQ; a.inV += r.inQ * r.price; a.sold += r.sold; a.soldV += r.sold * r.price; a.adj += r.adj; a.adjV += r.adj * r.price; a.cur += r.cur; a.curV += r.cur * r.price; return a; },
+    { open: 0, openV: 0, inQ: 0, inV: 0, sold: 0, soldV: 0, adj: 0, adjV: 0, cur: 0, curV: 0 });
+  const dayRows = [...days.values()].sort((a, b) => a.d.localeCompare(b.d));
+  const evStart = (state.settings && state.settings.eventStartDate) || "";
+  const label = per === "today" ? `วันนี้ ${thDateShort(todayISO())}` : (evStart ? `ทั้งงาน ตั้งแต่ ${thDateShort(evStart)} ถึง ${thDateShort(todayISO())}` : `ทั้งหมด ถึง ${thDateShort(todayISO())}`);
+  return { rows, t, dayRows, label, start };
+}
+function thDateShort(iso){ iso = String(iso || ""); return iso.length >= 10 ? `${iso.slice(8,10)}/${iso.slice(5,7)}/${Number(iso.slice(0,4)) + 543}` : iso; }
+function sfDayList(list){ return list.map(([d, v]) => `${d.slice(8,10)}/${d.slice(5,7)} (${sfFmt(v)})`).join(", "); }
+
+async function printStockFlowReport(){
+  const win = window.open("", "_blank");
+  if(!win){ toast("⚠️ เบราว์เซอร์บล็อก Pop-up กรุณาอนุญาตให้เปิดหน้าต่างใหม่"); return; }
+  win.document.write('<p style="font-family:sans-serif;padding:20px">กำลังรวมยอด…</p>');
+  const R = await stockFlowReportData();
+  if(!R){ win.close(); toast("ยังโหลดข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง"); return; }
+  const n = v => sfFmt(v);
+  const sg = v => (v > 0 ? "+" : v < 0 ? "−" : "") + sfFmt(Math.abs(v));
+  const m = v => money(v);
+  const e = escapeHtml;
+  const shop = (state.settings && (state.settings.shopName || state.settings.storeName)) || "EA Fair Sale";
+  const now = new Date();
+  const printed = `${thDateShort(todayISO())} ${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")} น.`;
+  const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>รายงานสรุป เบิกเข้า-ขายไป ${e(R.label)}</title>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  @page { size: A4 portrait; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #f1f5f9; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif; font-size: 12.5px; }
+  .bar { max-width: 900px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a; color: #fff; padding: 10px 14px; }
+  .bar button { border: 0; padding: 8px 16px; font: inherit; font-weight: 800; cursor: pointer; background: #0284c7; color: #fff; }
+  .bar button.g { background: #16a34a; }
+  .sheet { max-width: 900px; margin: 0 auto; background: #fff; padding: 22px 26px; }
+  h1 { font-size: 20px; margin: 0; } h2 { font-size: 14.5px; margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 2px solid #0f172a; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; border-bottom: 3px solid #0f172a; padding-bottom: 8px; }
+  .head small { color: #475569; font-size: 12px; } .head .r { text-align: right; font-size: 12px; color: #334155; }
+  .boxes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 12px; }
+  .box { border: 1px solid #cbd5e1; border-left: 4px solid #64748b; padding: 6px 8px; }
+  .box span { display: block; font-size: 11px; font-weight: 800; color: #475569; } .box b { font-size: 18px; } .box em { display: block; font-style: normal; font-size: 11px; color: #334155; }
+  .box.in { border-left-color: #0284c7; } .box.sold { border-left-color: #d97706; } .box.adj { border-left-color: #dc2626; } .box.left { border-left-color: #059669; }
+  table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #cbd5e1; padding: 4px 6px; vertical-align: top; }
+  th { background: #0f172a; color: #fff; font-size: 11.5px; text-align: left; } td.r, th.r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  tfoot td { font-weight: 800; background: #f1f5f9; } tbody tr:nth-child(even) td { background: #f8fafc; }
+  .in { color: #0369a1; } .so { color: #b45309; } .ad { color: #b91c1c; }
+  .note { margin-top: 10px; font-size: 11px; color: #475569; }
+  .days { font-size: 11px; color: #334155; }
+  @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { max-width: none; padding: 0; } tr { page-break-inside: avoid; } }
+</style></head><body>
+<div class="bar"><span>รายงานสรุป เบิกเข้า / ขายไป • ${e(R.label)}</span><span><button class="g" onclick="window.opener && window.opener.downloadStockFlowCSV && window.opener.downloadStockFlowCSV()">⬇️ Excel</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
+<div class="sheet">
+  <div class="head"><div><h1>รายงานสรุป เบิกเข้า / ขายไป</h1><small>${e(shop)} • ${e(R.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
+  <div class="boxes">
+    <div class="box"><span>ยกมา</span><b>${n(R.t.open)}</b><em>฿${m(R.t.openV)}</em></div>
+    <div class="box in"><span>+ เบิกเข้า</span><b>${n(R.t.inQ)}</b><em>฿${m(R.t.inV)}</em></div>
+    <div class="box sold"><span>− ขายไป</span><b>${n(R.t.sold)}</b><em>฿${m(R.t.soldV)}</em></div>
+    <div class="box adj"><span>± ปรับ (นับ/ชำรุด)</span><b>${R.t.adj ? sg(R.t.adj) : 0}</b><em>${R.t.adjV < 0 ? "−" : ""}฿${m(Math.abs(R.t.adjV))}</em></div>
+    <div class="box left"><span>= คงเหลือ</span><b>${n(R.t.cur)}</b><em>฿${m(R.t.curV)}</em></div>
+  </div>
+
+  <h2>1) สรุปรายวัน (รวมทุกสินค้า)</h2>
+  <table><thead><tr><th>วันที่</th><th class="r">เบิกเข้า (หน่วย)</th><th class="r">มูลค่าเบิก</th><th class="r">ขายไป (หน่วย)</th><th class="r">มูลค่าขาย</th><th class="r">ปรับ (หน่วย)</th></tr></thead>
+  <tbody>${R.dayRows.map(d => `<tr><td>${d.d === "-" ? "-" : thDateShort(d.d)}</td><td class="r in">${d.inQ ? "+" + n(d.inQ) : "-"}</td><td class="r">${d.inQ ? "฿" + m(d.inV) : "-"}</td><td class="r so">${d.sold ? n(d.sold) : "-"}</td><td class="r">${d.sold ? "฿" + m(d.soldV) : "-"}</td><td class="r ad">${d.adj ? sg(d.adj) : "-"}</td></tr>`).join("") || '<tr><td colspan="6">ไม่มีความเคลื่อนไหวในช่วงนี้</td></tr>'}</tbody>
+  <tfoot><tr><td>รวม</td><td class="r">+${n(R.t.inQ)}</td><td class="r">฿${m(R.t.inV)}</td><td class="r">${n(R.t.sold)}</td><td class="r">฿${m(R.t.soldV)}</td><td class="r">${R.t.adj ? sg(R.t.adj) : "-"}</td></tr></tfoot></table>
+
+  <h2>2) สรุปรายสินค้า</h2>
+  <table><thead><tr><th>#</th><th>รหัส</th><th>สินค้า</th><th>หน่วย</th><th class="r">ยกมา</th><th class="r">เบิกเข้า</th><th class="r">ขายไป</th><th class="r">ปรับ</th><th class="r">คงเหลือ</th><th class="r">มูลค่าขาย</th></tr></thead>
+  <tbody>${R.rows.map((r, i) => `<tr><td>${i + 1}</td><td>${e(r.p.product_code || "-")}</td><td>${e(r.p.product_name)}</td><td>${e(r.unit)}</td><td class="r">${n(r.open)}</td><td class="r in">${r.inQ ? "+" + n(r.inQ) : "-"}</td><td class="r so">${r.sold ? n(r.sold) : "-"}</td><td class="r ad">${r.adj ? sg(r.adj) : "-"}</td><td class="r"><b>${n(r.cur)}</b></td><td class="r">${r.sold ? "฿" + m(r.sold * r.price) : "-"}</td></tr>`).join("")}</tbody>
+  <tfoot><tr><td colspan="4">รวม ${R.rows.length} รายการ</td><td class="r">${n(R.t.open)}</td><td class="r">+${n(R.t.inQ)}</td><td class="r">${n(R.t.sold)}</td><td class="r">${R.t.adj ? sg(R.t.adj) : "-"}</td><td class="r">${n(R.t.cur)}</td><td class="r">฿${m(R.t.soldV)}</td></tr></tfoot></table>
+
+  <h2>3) วันที่เบิกเข้า / วันที่ขาย ของแต่ละสินค้า</h2>
+  <table><thead><tr><th>สินค้า</th><th>เบิกเข้า วันที่ (จำนวน)</th><th>ขาย วันที่ (จำนวน)</th></tr></thead>
+  <tbody>${R.rows.filter(r => r.inDays.length || r.soldDays.length).map(r => `<tr><td>${e(r.p.product_name)} <small>(${e(r.unit)})</small></td><td class="days in">${sfDayList(r.inDays) || "-"}</td><td class="days so">${sfDayList(r.soldDays) || "-"}</td></tr>`).join("") || '<tr><td colspan="3">ไม่มีความเคลื่อนไหวในช่วงนี้</td></tr>'}</tbody></table>
+
+  <div class="note">ยกมา + เบิกเข้า − ขายไป ± ปรับ = คงเหลือ • ขายไป = ตามบิล หักบิลที่ยกเลิก • ปรับ = ตรวจนับ / เบิกออก / ตัดชำรุด • จำนวนรวมทุกหน่วย (แพ็ค/ม้วน/ผืน/ชิ้น) • มูลค่าคิดจากราคาขายปัจจุบัน</div>
+</div></body></html>`;
+  win.document.open(); win.document.write(html); win.document.close();
+}
+async function downloadStockFlowCSV(){
+  const R = await stockFlowReportData();
+  if(!R){ toast("ยังโหลดข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง"); return; }
+  const f = v => Math.round(Number(v || 0) * 100) / 100;
+  const rows = [
+    ["รายงานสรุป เบิกเข้า / ขายไป", R.label],
+    [],
+    ["สรุป", "ยกมา", "เบิกเข้า", "ขายไป", "ปรับ", "คงเหลือ"],
+    ["จำนวน (หน่วย)", f(R.t.open), f(R.t.inQ), f(R.t.sold), f(R.t.adj), f(R.t.cur)],
+    ["มูลค่า (บาท)", f(R.t.openV), f(R.t.inV), f(R.t.soldV), f(R.t.adjV), f(R.t.curV)],
+    [],
+    ["สรุปรายวัน"],
+    ["วันที่", "เบิกเข้า (หน่วย)", "มูลค่าเบิก", "ขายไป (หน่วย)", "มูลค่าขาย", "ปรับ (หน่วย)"],
+    ...R.dayRows.map(d => [d.d, f(d.inQ), f(d.inV), f(d.sold), f(d.soldV), f(d.adj)]),
+    ["รวม", f(R.t.inQ), f(R.t.inV), f(R.t.sold), f(R.t.soldV), f(R.t.adj)],
+    [],
+    ["สรุปรายสินค้า"],
+    ["รหัส", "สินค้า", "หน่วย", "ราคา", "ยกมา", "เบิกเข้า", "ขายไป", "ปรับ", "คงเหลือ", "มูลค่าขาย", "วันที่เบิกเข้า (จำนวน)", "วันที่ขาย (จำนวน)"],
+    ...R.rows.map(r => [r.p.product_code || "", r.p.product_name, r.unit, f(r.price), f(r.open), f(r.inQ), f(r.sold), f(r.adj), f(r.cur), f(r.sold * r.price), sfDayList(r.inDays), sfDayList(r.soldDays)])
+  ];
+  downloadCSV(`stock-summary_${stockFlowPeriod() === "today" ? todayISO() : (R.start || "all") + "_to_" + todayISO()}.csv`, rows);
+}
+window.printStockFlowReport = printStockFlowReport;
+window.downloadStockFlowCSV = downloadStockFlowCSV;
+
 
 function renderStockCardItem(p){
   const qtyNum = Number(p.stock_qty);

@@ -11196,3 +11196,9 @@ html body .audit-table-wrap.audit-table-wrap--full { max-height: none !important
   html:not(#_a) body #stockDataViewContainer .stock-table td.col-name { min-width: 110px !important; }
   html body .stock-table .stk-audit { padding: 2px 4px !important; }
 }
+/* ปุ่มพิมพ์ / ดาวน์โหลด รายงานสรุป (V2.27) */
+.sf-sum-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.sf-sum-head .sf-sum-title { margin-bottom: 0; }
+.sf-sum-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.sf-sum-actions button { min-height: 36px; padding: 0 14px; border: 1px solid #0284c7; border-radius: 0; background: #0284c7; color: #fff; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
+.sf-sum-actions button + button { background: #15803d; border-color: #15803d; }

@@ -21202,6 +21202,7 @@ function printA4DailyReport() {
           /* app.css ซ่อนทุกอย่างตอนพิมพ์ (ใช้กับหน้าแอป) → หน้าพิมพ์แยกนี้ต้องแสดงทั้งหมด */
           @media print { body * { visibility: visible !important; } }
         </style>
+        ${a4FitOnePageHead()}
       </head>
       <body>
         ${sheetHtml}
@@ -21213,6 +21214,7 @@ function printA4DailyReport() {
     setTimeout(() => {
       try {
         printFrame.contentWindow.focus();
+        try { printFrame.contentWindow.eaFitA4?.(); } catch (_) {}
         printFrame.contentWindow.print();
       } catch (err) {
         console.warn("Iframe print error, falling back to window.print():", err);
@@ -21225,6 +21227,30 @@ function printA4DailyReport() {
   }
 }
 
+
+// บีบรายงาน A4 ให้อยู่ในหน้าเดียว (ย่อทั้งแผ่นตามความสูงจริงก่อนพิมพ์)
+function a4FitOnePageHead(){
+  return `<style>
+    .a4-paper-sheet { width: 720px !important; max-width: 720px !important; box-sizing: border-box !important; padding: 18px 20px !important; margin: 0 auto !important; }
+    .a4-paper-sheet .a4-table th, .a4-paper-sheet .a4-table td { padding: 3px 6px !important; line-height: 1.25 !important; }
+    .a4-paper-sheet .a4-table { font-size: 9.5pt !important; }
+    .a4-paper-sheet .a4-doc-header { margin-bottom: 8px !important; padding-bottom: 8px !important; }
+    .a4-paper-sheet .a4-table-responsive { overflow: visible !important; }
+    @page { size: A4 portrait; margin: 8mm; }
+    @media print { .a4-paper-sheet { padding: 0 !important; margin: 0 !important; } }
+  </style>
+  <script>
+    window.eaFitA4 = function(){
+      var s = document.querySelector('.a4-paper-sheet'); if(!s) return;
+      s.style.zoom = 1;
+      var H = 1000;   /* A4 สูง 297mm − ขอบ 8mm×2 ≈ 1062px (เผื่อหัว/ท้ายของเบราว์เซอร์) */
+      var z = Math.min(1, H / (s.scrollHeight + 4));
+      s.style.zoom = z < 1 ? z.toFixed(3) : 1;
+    };
+    window.addEventListener('beforeprint', function(){ window.eaFitA4(); });
+    window.addEventListener('afterprint', function(){ var s = document.querySelector('.a4-paper-sheet'); if(s) s.style.zoom = 1; });
+  </script>`;
+}
 // สไตล์ของแอปสำหรับหน้าพิมพ์แยก: ฝังเป็น <style> (ไม่ต้องโหลดไฟล์ใหม่ • ใช้ได้ทั้งตอนรันไฟล์ต้นฉบับและตอน build)
 function a4PrintStyleLinks(){
   let css = '';
@@ -21281,6 +21307,7 @@ function openA4PrintWindow() {
           .a4-paper-sheet { box-shadow: none !important; }
         }
       </style>
+      ${a4FitOnePageHead()}
     </head>
     <body>
       <div class="no-print-bar">

@@ -89,10 +89,11 @@
     // เปลี่ยนสินค้า: เงินสดที่รับ/ทอนจริงวันนี้ + ค้างสลับเก่าที่ขายได้วันนี้ (เอาจากซองเข้ากล่อง)
     const z = { cash: 0, qr: 0, n: 0 };
     const sw = window.eaSwapCashbox ? window.eaSwapCashbox(todayISO(), devOk) : { created: z, settledOld: z, settledAll: z, held: z, boxAdd: 0, toEnvelope: 0 };
-    const expected = r2(b.float + cashTotal + finCash + depIn + sw.boxAdd + adjIn - adjOut);
+    const rf = window.eaRefundTotals ? window.eaRefundTotals(todayISO()) : { total: 0, cash: 0, qr: 0, n: 0 };
+    const expected = r2(b.float + cashTotal + finCash + depIn + sw.boxAdd + adjIn - adjOut - rf.cash);
     // โอน/QR ของใบจองที่ส่งของ/ปิดวันนี้ (มัดจำโอน + เงินคงค้างที่โอน − คืนเงินโอน)
     const resvQr = rm ? r2(Number(rm.todayQr || 0)) : 0;
-    return { sw, b, cash, qr, cashTotal, qrTotal, resvQr: r2(resvQr + sw.settledAll.qr), qrAll: r2(qrTotal + resvQr + sw.settledAll.qr), adjIn, adjOut, depCash, finCash, refCash, depMoved, depRefund, depIn, closedCount: closed.filter(r => cashDep(r) > 0).length, rm, expected, bills: sales.length };
+    return { rf, sw, b, cash, qr, cashTotal, qrTotal, resvQr: r2(resvQr + sw.settledAll.qr), qrAll: r2(qrTotal + resvQr + sw.settledAll.qr), adjIn, adjOut, depCash, finCash, refCash, depMoved, depRefund, depIn, closedCount: closed.filter(r => cashDep(r) > 0).length, rm, expected, bills: sales.length };
   }
 
   // ---------- หน้าจอ ----------
@@ -153,6 +154,7 @@
               <button type="button" class="cbx-link" onclick="cashboxEditFloat()">฿${money(sum.b.float)} ✏️</button></div>
             <div class="cbx-line"><span>+ ขายเงินสด <small>${sum.cash.length} บิล</small></span><b>฿${money(sum.cashTotal)}</b></div>
             ${sum.finCash ? `<div class="cbx-line"><span>+ รับเงินคงค้างใบจอง (สด)</span><b>฿${money(sum.finCash)}</b></div>` : ''}
+            ${sum.rf && sum.rf.cash ? `<div class="cbx-line"><span>− คืนเงินลูกค้า (คืนสินค้า) <small>${sum.rf.n} รายการ</small></span><b>฿${money(sum.rf.cash)}</b></div>` : ''}
             ${sum.sw.created.cash ? `<div class="cbx-line"><span>${sum.sw.created.cash >= 0 ? '+' : '−'} เปลี่ยนสินค้าวันนี้ (${sum.sw.created.cash >= 0 ? 'รับเพิ่ม' : 'ทอนลูกค้า'}) <small>${sum.sw.created.n} ใบ</small></span><b>฿${money(Math.abs(sum.sw.created.cash))}</b></div>` : ''}
             ${sum.sw.settledOld.cash ? `<div class="cbx-line"><span>${sum.sw.settledOld.cash >= 0 ? '+' : '−'} ค้างสลับที่ขายได้วันนี้ (${sum.sw.settledOld.cash >= 0 ? 'เอาจากซองใส่กล่อง' : 'เอาจากกล่องใส่ซอง'})</span><b>฿${money(Math.abs(sum.sw.settledOld.cash))}</b></div>` : ''}
             ${sum.depMoved ? `<div class="cbx-line"><span>+ เงินมัดจำ (ส่งของแล้ว) <small>${sum.closedCount} ใบ</small></span><b>฿${money(sum.depMoved)}</b></div>` : ''}
@@ -179,7 +181,7 @@
                 ${[...sum.b.counts.map(c => ({ ...c, kind: 'count' })), ...sum.b.adjust.map(a => ({ ...a, kind: 'adj' }))]
                   .sort((a, b) => b.ts - a.ts).map(h => h.kind === 'count'
                     ? `<div class="cbx-h"><span>${h.time} นับได้ ฿${money(h.counted)}</span>${diffBadge(h.counted - h.expected)}</div>`
-                    : `<div class="cbx-h"><span>${h.time} ${h.amount < 0 ? 'นำออก' : 'เติม'} ฿${money(Math.abs(h.amount))}${h.note ? ` • ${escapeHtml(h.note)}` : ''}</span></div>`).join('')}
+                    : `<div class="cbx-h"><span>${h.time} ${h.amount < 0 ? 'นำออก' : 'เติม'} ฿${money(Math.abs(h.amount))}${h.note ? ` • ${escapeHtml(h.note)}` : ''}</span><button type="button" title="ลบรายการนี้" onclick="cashboxAdjDelete(${Number(h.ts)})" style="margin-left:8px;min-width:32px;min-height:32px;border:1px solid #dc2626;border-radius:0;background:transparent;color:#ef4444;font:inherit;font-weight:800;cursor:pointer">✕</button></div>`).join('')}
               </div>` : ''}
           </div>
 
@@ -343,6 +345,18 @@
     renderCashbox();
   }
 
+  function cashboxAdjDelete(ts) {
+    const b = loadBox();
+    const a = b.adjust.find(x => Number(x.ts) === Number(ts));
+    if (!a) { toast('ไม่พบรายการ'); return; }
+    const what = `${a.amount < 0 ? 'นำเงินออก' : 'เติมเงิน'} ฿${money(Math.abs(a.amount))}${a.note ? `\n(${a.note})` : ''}`;
+    if (!window.confirm(`ลบรายการ ${what} ?\nยอดเงินที่ควรมีในกล่องจะคำนวณใหม่`)) return;
+    b.adjust = b.adjust.filter(x => Number(x.ts) !== Number(ts));
+    saveBox(b);
+    toast('ลบรายการแล้ว');
+    renderCashbox();
+  }
+
   // ---------- นับเงิน ----------
   function openCashCount() {
     countDraft = Object.fromEntries(DENOMS.map(d => [d.v, '']));
@@ -452,7 +466,7 @@
   }
 
   Object.assign(window, {
-    renderCashbox, openCashbox, cashboxFilter, cashboxDevices, cashboxEditFloat, cashboxAdjust,
+    renderCashbox, openCashbox, cashboxFilter, cashboxDevices, cashboxEditFloat, cashboxAdjust, cashboxAdjDelete,
     openCashCount, cashCountInput, cashCountStep, cashCountNote, saveCashCount,
     eaCashboxSummary: summary
   });

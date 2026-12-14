@@ -11206,3 +11206,32 @@ html body .audit-table-wrap.audit-table-wrap--full { max-height: none !important
 /* ปุ่มรายงานผู้บริหาร (V2.29) */
 html body .btn-dash-action.btn-dash-exec { background: #7e22ce; border-color: #a855f7; color: #fff; }
 html body .btn-dash-action.btn-dash-exec-x { background: #15803d; border-color: #22c55e; color: #fff; }
+
+/* คืนสินค้า / คืนเงิน (V2.30) */
+html body dialog.rf-dialog { width: min(720px, 100vw); max-width: 100vw; max-height: var(--vvh, 100vh); height: auto; padding: 0; border: 1px solid #334155; border-radius: 0; background: #0f172a; color: #e2e8f0; }
+.rf-dialog::backdrop { background: rgba(2,6,23,.75); }
+.rf-head { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid #1e293b; font-size: 17px; position: sticky; top: 0; background: #0f172a; z-index: 1; }
+.rf-x { min-height: 38px; padding: 0 14px; border: 1px solid #475569; border-radius: 0; background: transparent; color: inherit; font: inherit; font-weight: 800; cursor: pointer; }
+.rf-body { padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.rf-help { padding: 8px 10px; border: 1px solid #334155; color: #94a3b8; font-size: 13px; }
+.rf-lbl { font-size: 13px; font-weight: 800; color: #cbd5e1; margin-top: 4px; display: block; }
+.rf-input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #334155; border-radius: 0; background: #020617; color: inherit; font: inherit; font-size: 15px; }
+.rf-sugg button { display: flex; justify-content: space-between; width: 100%; padding: 10px 12px; border: 1px solid #1e293b; border-top: 0; background: #0b1220; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rf-sugg small, .rf-picked small { display: block; color: #94a3b8; font-size: 12px; }
+.rf-picked { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #f59e0b; background: rgba(245,158,11,.08); }
+.rf-picked button { min-height: 36px; padding: 0 12px; border: 1px solid #475569; border-radius: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.rf-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px 12px; }
+.rf-seg { display: flex; } .rf-seg button { flex: 1; min-height: 44px; border: 1px solid #334155; border-radius: 0; background: transparent; color: inherit; font: inherit; font-weight: 800; cursor: pointer; }
+.rf-seg button.on { background: #0369a1; border-color: #0369a1; color: #fff; }
+.rf-sum { min-height: 20px; font-size: 13.5px; color: #fbbf24; }
+.rf-save { min-height: 50px; border: 0; border-radius: 0; background: #ea580c; color: #fff; font: inherit; font-size: 16px; font-weight: 900; cursor: pointer; }
+.rf-h { margin: 14px 0 4px; font-size: 14px; }
+.rf-row { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #1e293b; font-size: 13.5px; }
+.rf-row small { display: block; color: #94a3b8; font-size: 12px; } .rf-row b { color: #f87171; } .rf-row .pm { color: #94a3b8; font-size: 12px; }
+.rf-row button { min-height: 32px; padding: 0 10px; border: 1px solid #dc2626; border-radius: 0; background: transparent; color: #ef4444; font: inherit; font-size: 12.5px; cursor: pointer; }
+.rf-empty { color: #64748b; font-size: 13px; padding: 6px 0; }
+html body .a4-refund-btn { background: #ea580c !important; border-color: #ea580c !important; color: #fff !important; font-weight: 800; }
+@media (max-width: 600px) { .rf-grid { grid-template-columns: 1fr; } .rf-row { grid-template-columns: 1fr auto; } }
+html[data-color-mode="light"] dialog.rf-dialog, html[data-color-mode="light"] .rf-head { background: #fff; color: #0f172a; }
+html[data-color-mode="light"] .rf-input { background: #f8fafc; border-color: #cbd5e1; }
+html[data-color-mode="light"] .rf-sugg button { background: #fff; }

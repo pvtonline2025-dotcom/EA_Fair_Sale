@@ -782,6 +782,132 @@ function damagedReportItems(dateISO){
         qty: Math.abs(Number(m.qty_change || 0)), unit_price: 0, original_price: 0, line_total: 0, price_note: "ชำรุด (ตัดสต็อก)", _damaged: true }; });
 }
 window.eaDamagedItems = damagedReportItems;
+// =========================================================
+// คืนสินค้า / คืนเงินลูกค้า (V2.30)
+// เก็บเป็นประวัติสต็อก "รับเข้า" + แท็ก [คืนสินค้า id=… ราคา=… จ่าย=cash|qr รายงาน=YYYY-MM-DD]
+//   → ของกลับเข้าสต็อก • ขึ้นในรายงานขายวันนั้นเป็นบรรทัดติดลบท้ายตาราง • หักยอดขาย / เงินในกล่อง (ถ้าคืนเงินสด)
+// ยกเลิก = เบิกออก + แท็ก [ยกเลิกคืนสินค้า id=…]
+// =========================================================
+const REFUND_RE = /\[คืนสินค้า id=(\S+) ราคา=([\d.]+) จ่าย=(cash|qr) รายงาน=(\d{4}-\d{2}-\d{2})\]\s*(.*)$/;
+function refundList(){
+  const cancelled = new Set();
+  (state.movements || []).forEach(m => { const t = /\[ยกเลิกคืนสินค้า id=(\S+)\]/.exec(String(m.note || "")); if(t) cancelled.add(t[1]); });
+  const seen = new Set();
+  return (state.movements || []).map(m => {
+    const t = REFUND_RE.exec(String(m.note || "")); if(!t || cancelled.has(t[1]) || seen.has(t[1])) return null;
+    seen.add(t[1]);
+    const p = productById(m.product_id);
+    const qty = Math.abs(Number(m.qty_change || m.quantity || 0)) || 0, price = Number(t[2]) || 0;
+    return { id: t[1], moveId: m.id, date: t[4], pid: m.product_id, name: p?.product_name || m.product_name || "สินค้า", unit: p?.unit || "ชิ้น",
+      qty, price, amount: Math.round(qty * price * 100) / 100, pay: t[3], ref: (t[5] || "").trim(), at: m.created_at };
+  }).filter(Boolean);
+}
+function refundRows(dateISO){
+  return refundList().filter(r => r.date === dateISO).map(r => ({ id: "rf-" + r.id, sale_id: null, product_id: r.pid, product_name: r.name, unit: r.unit,
+    qty: -r.qty, unit_price: r.price, original_price: r.price, line_total: -r.amount, price_note: `คืนสินค้า${r.ref ? ` • ${r.ref}` : ""}`, _refund: true }));
+}
+function refundTotals(dateISO){
+  const l = refundList().filter(r => r.date === dateISO);
+  const sum = f => Math.round(l.reduce((a, r) => a + f(r), 0) * 100) / 100;
+  return { n: l.length, total: sum(r => r.amount), cash: sum(r => r.pay === "cash" ? r.amount : 0), qr: sum(r => r.pay === "qr" ? r.amount : 0), units: l.reduce((a, r) => a + r.qty, 0) };
+}
+window.eaRefundList = refundList;
+window.eaRefundRows = refundRows;
+window.eaRefundTotals = refundTotals;
+
+const rfState = { pid: "", date: "", pay: "cash" };
+function openRefundDialog(dateISO){
+  let dlg = el("refundDialog");
+  if(!dlg){
+    dlg = document.createElement("dialog"); dlg.id = "refundDialog"; dlg.className = "rf-dialog";
+    document.body.appendChild(dlg);
+  }
+  Object.assign(rfState, { pid: "", date: dateISO || el("a4ReportDatePicker")?.value || todayISO(), pay: "cash" });
+  renderRefundDialog();
+  if(!dlg.open) dlg.showModal();
+  setTimeout(() => el("rfQ")?.focus(), 80);
+}
+function renderRefundDialog(){
+  const dlg = el("refundDialog"); if(!dlg) return;
+  const p = rfState.pid ? productById(rfState.pid) : null;
+  const list = refundList().filter(r => r.date === rfState.date);
+  dlg.innerHTML = `
+    <div class="rf-head"><strong>↩️ คืนสินค้า / คืนเงินลูกค้า</strong><button type="button" class="rf-x" onclick="closeRefundDialog()">✕ ปิด</button></div>
+    <div class="rf-body">
+      <div class="rf-help">ลูกค้าคืนของที่ซื้อไปแล้ว (บิลวันก่อน) → ของกลับเข้าสต็อก • ขึ้นในรายงานขายของ <b>วันที่ลงรายงาน</b> เป็นบรรทัดติดลบท้ายตาราง และหักยอดขาย</div>
+      <label class="rf-lbl">สินค้าที่คืน</label>
+      ${p ? `<div class="rf-picked"><div><b>${escapeHtml(p.product_name)}</b><small>${escapeHtml(p.product_code || "")} • ราคาขาย ฿${money(p.sale_price)} / ${escapeHtml(p.unit || "ชิ้น")}</small></div><button type="button" onclick="refundPick('')">เปลี่ยน</button></div>`
+        : `<input id="rfQ" class="rf-input" type="search" autocomplete="off" placeholder="พิมพ์ชื่อ / รหัส / สแกนบาร์โค้ด" oninput="refundSearch(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();refundEnter(this.value)}"><div id="rfSugg" class="rf-sugg"></div>`}
+      <div class="rf-grid">
+        <div><label class="rf-lbl">จำนวน${p ? ` (${escapeHtml(p.unit || "ชิ้น")})` : ""}</label><input id="rfQty" class="rf-input" type="number" min="0" step="any" value="1" oninput="refundCalc()"></div>
+        <div><label class="rf-lbl">ราคาต่อหน่วยที่คืนเงิน (บาท)</label><input id="rfPrice" class="rf-input" type="number" min="0" step="any" value="${p ? Number(p.sale_price || 0) : ""}" oninput="refundCalc()"></div>
+        <div><label class="rf-lbl">ลงรายงานวันที่</label><input id="rfDate" class="rf-input" type="date" value="${rfState.date}" onchange="rfState.date=this.value; renderRefundDialog()"></div>
+        <div><label class="rf-lbl">คืนเงินลูกค้าเป็น</label><div class="rf-seg"><button type="button" class="${rfState.pay === 'cash' ? 'on' : ''}" onclick="rfState.pay='cash'; renderRefundDialog()">💵 เงินสด</button><button type="button" class="${rfState.pay === 'qr' ? 'on' : ''}" onclick="rfState.pay='qr'; renderRefundDialog()">📱 โอน</button></div></div>
+      </div>
+      <label class="rf-lbl">อ้างอิงบิลเดิม / หมายเหตุ</label>
+      <input id="rfRef" class="rf-input" type="text" maxlength="80" placeholder="เช่น บิลวันที่ 7 ธ.ค. • ลูกค้าเปลี่ยนใจ">
+      <div id="rfSum" class="rf-sum"></div>
+      <button type="button" class="rf-save" onclick="saveRefund()">บันทึกคืนสินค้า</button>
+
+      <h3 class="rf-h">รายการคืนสินค้า ที่ลงรายงานวันที่ ${escapeHtml(a4ThaiDate(rfState.date))}</h3>
+      ${list.length ? list.map(r => `<div class="rf-row"><span class="n">${escapeHtml(r.name)}${r.ref ? `<small>${escapeHtml(r.ref)}</small>` : ""}</span><span>${sfFmt(r.qty)} ${escapeHtml(r.unit)} × ${money(r.price)}</span><b>−฿${money(r.amount)}</b><span class="pm">${r.pay === "cash" ? "เงินสด" : "โอน"}</span><button type="button" onclick="cancelRefund('${escapeHtml(r.id)}')">ยกเลิก</button></div>`).join("") : '<div class="rf-empty">ยังไม่มีรายการ</div>'}
+    </div>`;
+  if(p) setTimeout(refundCalc, 0);
+}
+function refundCalc(){
+  const q = Number(el("rfQty")?.value || 0), pr = Number(el("rfPrice")?.value || 0), b = el("rfSum");
+  if(b) b.innerHTML = q > 0 ? `หักออกจากยอดขาย <b>−฿${money(q * pr)}</b> • ${rfState.pay === "cash" ? "เงินในกล่องลดลงเท่ากัน (จ่ายเงินสดคืนลูกค้า)" : "ยอดโอนลดลง (โอนคืนลูกค้า)"} • สต็อก +${sfFmt(q)}` : "";
+}
+function refundSearch(q){
+  const box = el("rfSugg"); if(!box) return;
+  const t = String(q || "").trim().toLowerCase();
+  if(!t){ box.innerHTML = ""; return; }
+  const hits = (state.products || []).filter(p => `${p.product_name} ${p.product_code || ""} ${p.barcode || ""}`.toLowerCase().includes(t)).slice(0, 8);
+  box.innerHTML = hits.length ? hits.map(p => `<button type="button" onclick="refundPick('${p.id}')"><span>${escapeHtml(p.product_name)}</span><small>${escapeHtml(p.product_code || "")} • ฿${money(p.sale_price)}</small></button>`).join("") : '<div class="rf-empty">ไม่พบสินค้า</div>';
+}
+function refundEnter(q){
+  const t = String(q || "").trim(); if(!t) return;
+  const p = (typeof productByBarcode === "function" ? productByBarcode(t) : null) || (state.products || []).find(x => String(x.product_code || "").toLowerCase() === t.toLowerCase());
+  if(p) refundPick(p.id); else refundSearch(t);
+}
+function refundPick(pid){ rfState.pid = pid || ""; renderRefundDialog(); if(!pid) setTimeout(() => el("rfQ")?.focus(), 50); }
+function closeRefundDialog(){ el("refundDialog")?.close(); }
+async function saveRefund(){
+  const p = productById(rfState.pid);
+  const qty = Number(el("rfQty")?.value || 0), price = Number(el("rfPrice")?.value || 0);
+  const date = el("rfDate")?.value || rfState.date || todayISO();
+  const ref = String(el("rfRef")?.value || "").replace(/[\[\]]/g, "").trim();
+  if(!p){ toast("เลือกสินค้าที่คืนก่อน"); return; }
+  if(!(qty > 0) || !(price >= 0)){ toast("ใส่จำนวนและราคาให้ถูกต้อง"); return; }
+  if(!sb || state.isOffline || !navigator.onLine){ toast("ออฟไลน์อยู่ • คืนสินค้าต้องใช้อินเทอร์เน็ต", 5000); return; }
+  if(!window.confirm(`บันทึกคืนสินค้า\n\n${p.product_name} × ${sfFmt(qty)} ${p.unit || ""}\nคืนเงิน ฿${money(qty * price)} (${rfState.pay === "cash" ? "เงินสด" : "โอน"})\nลงรายงานวันที่ ${a4ThaiDate(date)}\n\nของกลับเข้าสต็อก +${sfFmt(qty)}`)) return;
+  const id = "rf" + Date.now().toString(36);
+  const note = `[คืนสินค้า id=${id} ราคา=${price} จ่าย=${rfState.pay} รายงาน=${date}] ${ref}`.trim();
+  try {
+    const { error } = await sb.rpc("ea_update_stock", { p_product_id: p.id, p_type: "IN", p_qty: qty, p_note: note });
+    if(error) throw error;
+    toast(`✅ บันทึกคืนสินค้าแล้ว • หักยอด ฿${money(qty * price)}`, 4000);
+    await loadAll();
+    rfState.pid = ""; rfState.date = date;
+    renderRefundDialog();
+    if(el("a4PrintDialog")?.open) openA4DailyReportModal(el("a4ReportDatePicker")?.value || date);
+  } catch(e){ toast(`❌ บันทึกไม่สำเร็จ: ${e.message || e}`, 6000); }
+}
+async function cancelRefund(id){
+  const r = refundList().find(x => x.id === id); if(!r) return;
+  if(!window.confirm(`ยกเลิกรายการคืนสินค้า?\n\n${r.name} × ${sfFmt(r.qty)} • ฿${money(r.amount)}\nสต็อกจะถูกหักกลับ −${sfFmt(r.qty)} และยอดขายกลับเป็นเหมือนเดิม`)) return;
+  if(!sb || state.isOffline || !navigator.onLine){ toast("ออฟไลน์อยู่ • ต้องใช้อินเทอร์เน็ต", 5000); return; }
+  try {
+    const { error } = await sb.rpc("ea_update_stock", { p_product_id: r.pid, p_type: "OUT", p_qty: r.qty, p_note: `[ยกเลิกคืนสินค้า id=${r.id}] ${r.name}` });
+    if(error) throw error;
+    toast("ยกเลิกรายการคืนสินค้าแล้ว");
+    await loadAll();
+    renderRefundDialog();
+    if(el("a4PrintDialog")?.open) openA4DailyReportModal(el("a4ReportDatePicker")?.value || r.date);
+  } catch(e){ toast(`❌ ${e.message || e}`, 6000); }
+}
+Object.assign(window, { openRefundDialog, closeRefundDialog, refundSearch, refundEnter, refundPick, refundCalc, saveRefund, cancelRefund, renderRefundDialog });
+window.rfState = rfState;
 // เปิดหน้าเปลี่ยนสินค้า: ถ้าไฟล์ swaps.js ยังไม่ถูกโหลด (index.html/แคชเก่า) → โหลดเองแล้วเปิดให้
 window.eaSwapOpenSafe = function(tab){
   if(typeof window.eaSwapOpen === "function"){ try { window.eaSwapOpen(tab); } catch(e){ console.error("[swap]", e); toast("เปิดหน้าเปลี่ยนสินค้าไม่สำเร็จ: " + (e?.message || e), 4000); } return; }
@@ -4162,7 +4288,7 @@ function renderHome(){
   const resvSales = resvMoney ? Number(resvMoney.sales || 0) : 0;
   // เงินค้างสลับที่ปิดวันนี้ (เปลี่ยนสินค้า) → เข้ายอดวันนี้ เหมือนรายงานที่ส่งฝ่ายขาย
   const swapDay = window.eaSwapSettledOn ? window.eaSwapSettledOn(todayISO()) : { total: 0, cash: 0, qr: 0 };
-  const total = todayTotal() + resvSales + swapDay.total;
+  const total = todayTotal() + resvSales + swapDay.total - refundTotals(todayISO()).total;
   const daySales = todaySales();
   const bills = daySales.length;
   const todayStats = getTodayItemStats();
@@ -4566,6 +4692,7 @@ function renderMenu(){
         { icon: "🧾", title: "ประวัติการขาย", hint: billsToday ? `วันนี้ ${billsToday} บิล • ดูย้อนหลัง` : "ดูบิลย้อนหลัง", on: "go('salesHistory')", accent: "green" },
         { icon: "📌", title: "ใบสั่งจอง / มัดจำ", hint: "จองของ นัดวันรับ หักมัดจำ", on: "openReservations()", accent: "green", badge: (() => { const t = todayISO(); const n = (window.eaReservations?.() || []).filter(r => r.status === "booked" && r.pickup_date <= t).length; return n ? `${n} รับวันนี้` : ""; })(), badgeWarn: true },
         { icon: "🔄", title: "เปลี่ยนสินค้า", hint: "ลูกค้าเปลี่ยนสี/รุ่น • ค้างสลับ", on: "eaSwapOpenSafe()", accent: "green", badge: (() => { const h = window.eaSwapHeld?.(); return h && h.n ? `ค้าง ${h.n}` : ""; })(), badgeWarn: true },
+        { icon: "↩️", title: "คืนสินค้า / คืนเงิน", hint: "ลูกค้าคืนของบิลวันก่อน • หักยอด", on: "openRefundDialog()", accent: "orange" },
         { icon: "💰", title: "กล่องเงิน (เรียลไทม์)", hint: "ดูบิล รับมา/ทอน • นับเงินตรวจ", on: "openCashbox()", accent: "green" },
         { icon: "🏢", title: "ศูนย์กลาง", hint: "ยอดทุกเครื่อง • รับเงินสด", on: "go('hub')", accent: "green" },
         { icon: "📲", title: "QR จุดขาย", hint: "ให้เจ้าหน้าที่สแกนด้วยมือถือตัวเอง", on: "go('qrStations')", accent: "green" },
@@ -12186,7 +12313,8 @@ function buildStockFlow(moves){
     r.sum += q;
     if(/เปลี่ยนสินค้า/.test(note)) r.swap -= q;                       // + ลูกค้าเอาไปแทน / − ลูกค้าคืนมา
     else if(mt === "SALE") r.sold += -q;
-    else if(mt === "IN" && /ยกเลิกบิล/.test(note)) r.sold -= q;        // ยกเลิกบิล = ขายลดลง
+    else if(mt === "IN" && /ยกเลิกบิล|\[คืนสินค้า/.test(note)) r.sold -= q;        // ยกเลิกบิล / ลูกค้าคืน = ขายลดลง
+    else if(/\[ยกเลิกคืนสินค้า/.test(note)) r.sold -= q;                // ยกเลิกการคืน = ขายกลับคืน
     else if(mt === "IN") r.inQty += q;
     else r.adj += q;                                                    // ตรวจนับ / เบิกออก / ชำรุด / ปรับยอด
   });
@@ -12344,7 +12472,7 @@ async function stockFlowReportData(){
     days.set(d, day);
     const x = pd[p.id] || (pd[p.id] = { in: new Map(), sold: new Map() });
     if(k === "in"){ day.inQ += q; day.inV += q * price; x.in.set(d, (x.in.get(d) || 0) + q); }
-    else if(k === "sale" || k === "void"){ day.sold -= q; day.soldV -= q * price; x.sold.set(d, (x.sold.get(d) || 0) - q); }
+    else if(k === "sale" || k === "void" || k === "refund"){ day.sold -= q; day.soldV -= q * price; x.sold.set(d, (x.sold.get(d) || 0) - q); }
     else if(k === "swap"){ day.swap -= q; }
     else { day.adj += q; day.adjV += q * price; }
   });
@@ -13313,13 +13441,15 @@ function sdKind(m){
   if(/เปลี่ยนสินค้า/.test(note)) return "swap";
   if(mt === "SALE") return "sale";
   if(mt === "IN" && /ยกเลิกบิล/.test(note)) return "void";
+  if(mt === "IN" && /\[คืนสินค้า/.test(note)) return "refund";
+  if(/\[ยกเลิกคืนสินค้า/.test(note)) return "refund";
   if(mt === "IN") return "in";
   if(mt === "OUT" && /\[ลงรายงาน/.test(note)) return "damage";
   if(mt === "OUT") return "out";
   return "adj";
 }
 const SD_KIND = {
-  in: { t: "📥 รับเข้า", c: "#38bdf8" }, sale: { t: "🛒 ขาย", c: "#fbbf24" }, void: { t: "↩️ คืน (ยกเลิกบิล)", c: "#94a3b8" },
+  in: { t: "📥 รับเข้า", c: "#38bdf8" }, sale: { t: "🛒 ขาย", c: "#fbbf24" }, void: { t: "↩️ คืน (ยกเลิกบิล)", c: "#94a3b8" }, refund: { t: "↩️ ลูกค้าคืนสินค้า", c: "#94a3b8" },
   swap: { t: "🔄 เปลี่ยนสินค้า", c: "#a78bfa" }, damage: { t: "⚠️ ชำรุด", c: "#f87171" }, out: { t: "📤 เบิกออก", c: "#f87171" }, adj: { t: "🔧 ปรับยอด/ตรวจนับ", c: "#f87171" }
 };
 function stockDetailFlowHtml(prod, moves, o){
@@ -13344,7 +13474,7 @@ function stockDetailFlowHtml(prod, moves, o){
     const k = sdKind(m);
     if(k === "in") r.inQ += q;
     else if(k === "sale") r.sold += -q;
-    else if(k === "void") r.sold -= q;
+    else if(k === "void" || k === "refund") r.sold -= q;
     else if(k === "swap") r.swap -= q;
     else r.adj += q;
     run += q;
@@ -21007,6 +21137,14 @@ function openA4DailyReportModal(dateStr) {
 
   const datePicker = el("a4ReportDatePicker");
   if (datePicker) datePicker.value = targetDate;
+  // ปุ่มคืนสินค้า (เพิ่มบรรทัดหักเงินท้ายรายงาน)
+  const closeBtn = document.querySelector("#a4PrintDialog .a4-close-btn");
+  if (closeBtn && !el("a4RefundBtn")) {
+    const b = document.createElement("button");
+    b.type = "button"; b.id = "a4RefundBtn"; b.className = "btn a4-refund-btn"; b.textContent = "↩️ คืนสินค้า (หักเงิน)";
+    b.onclick = () => openRefundDialog(el("a4ReportDatePicker")?.value || todayISO());
+    closeBtn.parentNode.insertBefore(b, closeBtn);
+  }
 
   const dlg = el("a4PrintDialog");
   if (dlg && typeof dlg.showModal === "function") {
@@ -21187,19 +21325,22 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
   const resvRevenue = resvRows.reduce((a, r) => a + Number(r.amount || 0), 0);
   // สินค้าชำรุดที่เบิกออก (เลือกลงรายงาน) → ราคา 0 ให้ฝ่ายขายตัดสต็อก
   daySaleItems = [...daySaleItems, ...damagedReportItems(targetDate)];
+  // คืนสินค้า (หักเงิน) → บรรทัดติดลบท้ายตาราง
+  const refundDay = refundTotals(targetDate);
   // เปลี่ยนสินค้า (ค้างสลับ): ของคืนที่ขายได้วันนั้น → ลงเป็นของที่ลูกค้าเอาไป + เงินค้างสลับเข้ายอด
   if (window.eaSwapTransformItems) daySaleItems = window.eaSwapTransformItems(targetDate, daySaleItems);
+  daySaleItems = [...daySaleItems, ...refundRows(targetDate)];
   const swapRevenue = window.eaSwapSettledOn ? window.eaSwapSettledOn(targetDate).total : 0;
   const dayOfWeek = getThaiDayOfWeek(targetDate);
   const nowStr = new Date().toLocaleString("th-TH");
 
   // Calculations
-  const totalRevenue = daySales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + resvRevenue + swapRevenue;
+  const totalRevenue = daySales.reduce((s, x) => s + (Number(x.total_amount) || 0), 0) + resvRevenue + swapRevenue - refundDay.total;
   const totalBills = daySales.length;
   const qrSales = daySales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = daySales.filter(x => !x.payment_method || x.payment_method === "cash");
-  const cashTotal = daySales.reduce((s, x) => s + salePay(x).cash, 0);
-  const qrTotal = daySales.reduce((s, x) => s + salePay(x).qr, 0);
+  const cashTotal = daySales.reduce((s, x) => s + salePay(x).cash, 0) - refundDay.cash;
+  const qrTotal = daySales.reduce((s, x) => s + salePay(x).qr, 0) - refundDay.qr;
   const totalUnits = daySaleItems.reduce((s, x) => s + (Number(x.qty) || 0), 0);
 
   // Group by Product & Selling Price for Section 1 (Combined Product Sales, separated by selling price)
@@ -21227,6 +21368,7 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
         code: prod?.product_code || "",
         name: i.product_name || prod?.product_name || "ไม่ระบุชื่อสินค้า",
         priceNote: pnote,
+        isRefund: !!i._refund,
         weights: [],
         unitPrice: unitP,
         originalPrice: origP,
@@ -21246,6 +21388,7 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
   // เรียงแบบเอกสารยอดขายรายวัน: ตามรหัสสินค้า (ลำดับในคลัง) → ราคาปกติก่อน → ราคาพิเศษ/โปร → ของแถมท้ายสุด
   const a4Rank = p => (p.unitPrice === 0 ? 2 : (p.priceNote || p.originalPrice > p.unitPrice) ? 1 : 0);
   const productSummaryList = Object.values(productSummaryMap).sort((a, b) =>
+    (a.isRefund - b.isRefund) ||
     String(a.code || "\uffff").localeCompare(String(b.code || "\uffff"), "th", { numeric: true }) ||
     a.name.localeCompare(b.name, "th", { numeric: true }) || a4Rank(a) - a4Rank(b) || b.unitPrice - a.unitPrice);
   // หมายเหตุ: ราคาพิเศษ / ของแถม / น้ำหนัก (สำหรับลงเบิกคลังเป็น กก.)

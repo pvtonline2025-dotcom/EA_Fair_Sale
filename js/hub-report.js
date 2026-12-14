@@ -74,7 +74,8 @@
     const map = new Map();
     // เปลี่ยนสินค้า (ค้างสลับ): ขายของคืนได้ → ลงรายงานเป็นของที่ลูกค้าเอาไป
     const dayItems = [...(window.eaSwapTransformItems ? window.eaSwapTransformItems(todayISO(), todayItems()) : todayItems()),
-      ...(window.eaDamagedItems ? window.eaDamagedItems(todayISO()) : [])];   // ชำรุด (ตัดสต็อก) ราคา 0
+      ...(window.eaDamagedItems ? window.eaDamagedItems(todayISO()) : []),   // ชำรุด (ตัดสต็อก) ราคา 0
+      ...(window.eaRefundRows ? window.eaRefundRows(todayISO()) : [])];      // ลูกค้าคืนสินค้า (ติดลบ)
     for (const it of dayItems) {
       const price = Math.round(Number(it.unit_price || 0) * 10000) / 10000;
       const note = String(it.price_note || '').trim();
@@ -786,13 +787,15 @@
     const rm = window.eaReservationMoney?.() || null;
     // เงินค้างสลับที่ปิดวันนี้ (ขายของคืนได้แล้ว) → เข้ายอดวันนี้
     const sw = window.eaSwapSettledOn ? window.eaSwapSettledOn(todayISO()) : { total: 0, cash: 0, qr: 0, n: 0 };
+    // ลูกค้าคืนสินค้า (หักเงิน) วันนี้
+    const rf = window.eaRefundTotals ? window.eaRefundTotals(todayISO()) : { total: 0, cash: 0, qr: 0, n: 0 };
     return {
       sales, sold, devices, products, rm, depDeduct, swap: sw,
       bills: sales.length,
-      total: sum(sales, s => s.total_amount) + sw.total,
+      total: sum(sales, s => s.total_amount) + sw.total - rf.total, refund: rf,
       discount: sum(sales, s => s.discount_amount) - depDeduct,
-      cashTotal: sum(sales, s => (window.eaSalePay ? window.eaSalePay(s).cash : (isQr(s.payment_method) ? 0 : s.total_amount))) + sw.cash, cashBills: cash.length,
-      qrTotal: sum(sales, s => (window.eaSalePay ? window.eaSalePay(s).qr : (isQr(s.payment_method) ? s.total_amount : 0))) + sw.qr, qrBills: qr.length,
+      cashTotal: sum(sales, s => (window.eaSalePay ? window.eaSalePay(s).cash : (isQr(s.payment_method) ? 0 : s.total_amount))) + sw.cash - rf.cash, cashBills: cash.length,
+      qrTotal: sum(sales, s => (window.eaSalePay ? window.eaSalePay(s).qr : (isQr(s.payment_method) ? s.total_amount : 0))) + sw.qr - rf.qr, qrBills: qr.length,
       units: sum(sold, r => r.qty),
       received,
       pending: sales.filter(s => s.is_pending_sync).length,

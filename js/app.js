@@ -12455,7 +12455,6 @@ function printStockBalanceReport(){
   const now = new Date();
   const printed = `${thDateShort(todayISO())} ${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")} น.`;
   const have = rows.filter(r => r.qty > 0), out = rows.filter(r => r.qty <= 0);
-  const totV = rows.reduce((a, r) => a + Math.max(0, r.qty) * r.price, 0);
   const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>รายงานสต็อกคงเหลือ ${thDateShort(todayISO())}</title>
 <style>
   @page { size: A4 portrait; margin: 10mm; }
@@ -12480,11 +12479,11 @@ function printStockBalanceReport(){
 <div class="bar"><span>รายงานสต็อกคงเหลือ • ${rows.length} รายการ</span><span><button class="g" onclick="window.opener && window.opener.downloadStockBalanceCSV && window.opener.downloadStockBalanceCSV()">⬇️ Excel</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
 <div class="sheet">
   <div class="head"><div><h1>รายงานสต็อกคงเหลือ</h1><small>${e(shop)} • ณ วันที่ ${thDateShort(todayISO())}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
-  <div class="sum"><span>สินค้าทั้งหมด <b>${rows.length}</b> รายการ</span><span>มีของ <b>${have.length}</b></span><span style="color:#b91c1c">หมด <b>${out.length}</b></span><span>มูลค่าคงเหลือ <b>฿${m(totV)}</b></span></div>
+  <div class="sum"><span>สินค้าทั้งหมด <b>${rows.length}</b> รายการ</span><span>มีของ <b>${have.length}</b></span><span style="color:#b91c1c">หมด <b>${out.length}</b></span></div>
   <table>
-    <thead><tr><th class="c">#</th><th>รหัส</th><th>สินค้า</th><th class="r">คงเหลือ</th><th>หน่วย</th><th class="r">ราคา</th><th class="r">มูลค่า</th><th style="width:110px">หมายเหตุ</th></tr></thead>
-    <tbody>${rows.map((r, i) => `<tr class="${r.qty <= 0 ? 'zero' : ''}"><td class="c">${i + 1}</td><td>${e(r.p.product_code || "-")}</td><td>${e(r.p.product_name)}</td><td class="r q">${r.qty <= 0 ? "หมด" : n(r.qty)}</td><td>${e(r.unit)}</td><td class="r">${m(r.price)}</td><td class="r">${r.qty > 0 ? m(r.qty * r.price) : "-"}</td><td></td></tr>`).join("")}</tbody>
-    <tfoot><tr><td colspan="6">รวม ${rows.length} รายการ (มีของ ${have.length} • หมด ${out.length})</td><td class="r">฿${m(totV)}</td><td></td></tr></tfoot>
+    <thead><tr><th class="c">#</th><th>รหัส</th><th>สินค้า</th><th class="r">คงเหลือ</th><th>หน่วย</th><th style="width:160px">หมายเหตุ</th></tr></thead>
+    <tbody>${rows.map((r, i) => `<tr class="${r.qty <= 0 ? 'zero' : ''}"><td class="c">${i + 1}</td><td>${e(r.p.product_code || "-")}</td><td>${e(r.p.product_name)}</td><td class="r q">${r.qty <= 0 ? "หมด" : n(r.qty)}</td><td>${e(r.unit)}</td><td></td></tr>`).join("")}</tbody>
+    <tfoot><tr><td colspan="6">รวม ${rows.length} รายการ (มีของ ${have.length} • หมด ${out.length})</td></tr></tfoot>
   </table>
   <div class="sign"><div>ผู้ส่งรายงาน (ร้าน)<br><br>วันที่ ........../........../..........</div><div>ผู้รับรายงาน (สโตว์)<br><br>วันที่ ........../........../..........</div></div>
 </div></body></html>`;
@@ -12496,9 +12495,8 @@ function downloadStockBalanceCSV(){
   downloadCSV(`stock-balance_${todayISO()}.csv`, [
     ["รายงานสต็อกคงเหลือ", `ณ วันที่ ${thDateShort(todayISO())}`],
     [],
-    ["#", "รหัส", "บาร์โค้ด", "สินค้า", "คงเหลือ", "หน่วย", "ราคา", "มูลค่า", "หมายเหตุ"],
-    ...rows.map((r, i) => [i + 1, r.p.product_code || "", r.p.barcode || "", r.p.product_name, f(r.qty), r.unit, f(r.price), f(Math.max(0, r.qty) * r.price), r.qty <= 0 ? "หมด" : ""]),
-    ["", "", "", "รวม", "", "", "", f(rows.reduce((a, r) => a + Math.max(0, r.qty) * r.price, 0)), ""]
+    ["#", "รหัส", "บาร์โค้ด", "สินค้า", "คงเหลือ", "หน่วย", "หมายเหตุ"],
+    ...rows.map((r, i) => [i + 1, r.p.product_code || "", r.p.barcode || "", r.p.product_name, f(r.qty), r.unit, r.qty <= 0 ? "หมด" : ""])
   ]);
 }
 window.printStockBalanceReport = printStockBalanceReport;

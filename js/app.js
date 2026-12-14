@@ -793,6 +793,22 @@ window.eaSwapOpenSafe = function(tab){
   sc.onerror = () => toast("ไม่พบไฟล์ js/swaps.js บนเว็บ • อัปโหลดไฟล์ให้ครบ แล้วกดรีเฟรช ↻", 5000);
   document.body.appendChild(sc);
 };
+// รายงานผู้บริหาร (js/exec-report.js) — โหลดเมื่อใช้
+window.eaExecReport = function(kind){
+  const run = () => { try { (kind === "excel" ? window.eaExecReportExcel : window.eaExecReportPdf)(); } catch(e){ console.error("[exec]", e); toast("สร้างรายงานไม่สำเร็จ: " + (e?.message || e), 5000); } };
+  if(typeof window.eaExecReportPdf === "function"){ run(); return; }
+  // เปิดหน้าต่างไว้ก่อน (กัน Pop-up blocker) แล้วค่อยเติมเนื้อหาเมื่อโหลดไฟล์เสร็จ
+  const pre = kind === "excel" ? null : window.open("", "_blank");
+  if(pre) pre.document.write('<p style="font-family:sans-serif;padding:20px">กำลังสร้างรายงาน…</p>');
+  const sc = document.createElement("script");
+  sc.src = "js/exec-report.js?v=" + Date.now();
+  sc.onload = () => {
+    if(typeof window.eaExecReportPdf !== "function"){ try { pre?.close(); } catch(_){} toast("ไม่พบไฟล์ js/exec-report.js บนเว็บ • อัปโหลดไฟล์ให้ครบ แล้วกดรีเฟรช ↻", 5000); return; }
+    if(pre){ const o = window.open; window.open = () => pre; try { run(); } finally { window.open = o; } } else run();
+  };
+  sc.onerror = () => { try { pre?.close(); } catch(_){} toast("ไม่พบไฟล์ js/exec-report.js บนเว็บ • อัปโหลดไฟล์ให้ครบ แล้วกดรีเฟรช ↻", 5000); };
+  document.body.appendChild(sc);
+};
 const getNDaysAgoISO=(n)=>{const d=new Date();d.setDate(d.getDate()-n);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`};
 const formatThaiDateStr=(isoStr)=>{
   if(!isoStr||isoStr==="-") return "-";
@@ -11309,6 +11325,8 @@ function renderDashboardAll(){
         <div class="dashboard-toolbar-subtitle">พบข้อมูล ${activeDays} วันทำการ · ${bills} บิลที่เปิดขาย · ช่วงวันที่: <span class="dashboard-date-range-badge">${escapeHtml(range.start)} ถึง ${escapeHtml(range.end)}</span></div>
       </div>
       <div class="dashboard-toolbar-actions">
+        <button type="button" class="btn-dash-action btn-dash-exec" onclick="eaExecReport('pdf')" title="รายงานสรุปผู้บริหาร พร้อมกราฟ (พิมพ์ / PDF)">📊 รายงานผู้บริหาร PDF</button>
+        <button type="button" class="btn-dash-action btn-dash-exec-x" onclick="eaExecReport('excel')" title="รายงานสรุปผู้บริหาร Excel พร้อมกราฟ">📗 Excel พร้อมกราฟ</button>
         <button type="button" class="btn-dash-action" onclick="openExportCenterModal()" title="ศูนย์ดาวน์โหลดรายงาน">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
           ส่งออกรายงาน
@@ -20735,6 +20753,21 @@ function openExportCenterModal(){
     </div>
 
     <div class="export-center-grid">
+      <!-- Card Exec: รายงานผู้บริหาร -->
+      <div class="export-card-item featured" style="border-color:#a855f7; background: linear-gradient(135deg, rgba(168,85,247,.18) 0%, rgba(15,23,42,.6) 100%); grid-column: 1 / -1;">
+        <div class="export-card-head">
+          <div class="export-card-icon" style="background: rgba(168,85,247,.25); color:#c084fc; font-size:22px;">📊</div>
+          <div class="export-card-info">
+            <h4 style="color:#c084fc;">รายงานสรุปผู้บริหาร พร้อมกราฟ (ตามช่วงวันที่ในหน้า Dashboard)</h4>
+            <p>KPI, ยอดขายรายวัน, เงินสด/โอน, สินค้าขายดี, หมวดหมู่, จุดขาย • PDF พร้อมกราฟ และ Excel (.xlsx) ที่มีกราฟ Excel จริงในไฟล์</p>
+          </div>
+        </div>
+        <div class="export-card-buttons">
+          <button class="btn-file-excel" onclick="closeProductModal(); eaExecReport('pdf');" style="background: linear-gradient(135deg, #9333ea 0%, #7e22ce 100%); color:#fff; border-color:#c084fc; font-weight:bold;">📊 PDF / พิมพ์</button>
+          <button class="btn-file-excel" onclick="closeProductModal(); eaExecReport('excel');" style="font-weight:bold;">📗 Excel พร้อมกราฟ (.xlsx)</button>
+        </div>
+      </div>
+
       <!-- Card 0: Accounting & Tax Journal -->
       <div class="export-card-item featured" style="border-color: #34d399; background: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, rgba(15, 23, 42, 0.6) 100%); grid-column: 1 / -1;">
         <div class="export-card-head">

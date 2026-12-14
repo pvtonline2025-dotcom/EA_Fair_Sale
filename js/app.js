@@ -12287,6 +12287,7 @@ function stockFlowSummary(){
         <div class="sf-sum-actions">
           <button type="button" onclick="printStockFlowReport()">🖨️ พิมพ์ / PDF</button>
           <button type="button" onclick="downloadStockFlowCSV()">⬇️ ดาวน์โหลด Excel</button>
+          <button type="button" class="sf-btn-left" onclick="printStockBalanceReport()">📦 รายงานคงเหลือ (แจ้งสโตว์)</button>
         </div>
       </div>
       <div class="sf-sum-grid">
@@ -12438,6 +12439,70 @@ async function downloadStockFlowCSV(){
 }
 window.printStockFlowReport = printStockFlowReport;
 window.downloadStockFlowCSV = downloadStockFlowCSV;
+
+// ---------- รายงานสต็อกคงเหลือ (แจ้งสโตว์) ทุกรายการ ----------
+function stockBalanceRows(){
+  return (state.products || []).filter(p => p.is_active !== false)
+    .map(p => ({ p, unit: p.unit || "ชิ้น", qty: Number(p.stock_qty || 0), price: Number(p.sale_price || 0) }))
+    .sort((a, b) => String(a.p.product_name).localeCompare(String(b.p.product_name), "th"));
+}
+function printStockBalanceReport(){
+  const rows = stockBalanceRows();
+  const win = window.open("", "_blank");
+  if(!win){ toast("⚠️ เบราว์เซอร์บล็อก Pop-up กรุณาอนุญาตให้เปิดหน้าต่างใหม่"); return; }
+  const e = escapeHtml, n = v => sfFmt(v), m = v => money(v);
+  const shop = (state.settings && (state.settings.shopName || state.settings.storeName)) || "EA Fair Sale";
+  const now = new Date();
+  const printed = `${thDateShort(todayISO())} ${String(now.getHours()).padStart(2,"0")}:${String(now.getMinutes()).padStart(2,"0")} น.`;
+  const have = rows.filter(r => r.qty > 0), out = rows.filter(r => r.qty <= 0);
+  const totV = rows.reduce((a, r) => a + Math.max(0, r.qty) * r.price, 0);
+  const html = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>รายงานสต็อกคงเหลือ ${thDateShort(todayISO())}</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #f1f5f9; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif; font-size: 12.5px; }
+  .bar { max-width: 900px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a; color: #fff; padding: 10px 14px; }
+  .bar button { border: 0; padding: 8px 16px; font: inherit; font-weight: 800; cursor: pointer; background: #0284c7; color: #fff; }
+  .bar button.g { background: #16a34a; }
+  .sheet { max-width: 900px; margin: 0 auto; background: #fff; padding: 22px 26px; }
+  h1 { font-size: 20px; margin: 0; }
+  .head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; border-bottom: 3px solid #0f172a; padding-bottom: 8px; margin-bottom: 10px; }
+  .head small { color: #475569; font-size: 12px; } .head .r { text-align: right; font-size: 12px; color: #334155; }
+  .sum { display: flex; gap: 16px; flex-wrap: wrap; margin: 0 0 10px; font-size: 13px; } .sum b { font-size: 15px; }
+  table { width: 100%; border-collapse: collapse; } th, td { border: 1px solid #94a3b8; padding: 5px 6px; }
+  th { background: #0f172a; color: #fff; font-size: 11.5px; text-align: left; } .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; } .c { text-align: center; }
+  td.q { font-weight: 800; font-size: 13.5px; } tr.zero td { color: #b91c1c; } tr.zero td.q { color: #b91c1c; }
+  tfoot td { font-weight: 800; background: #f1f5f9; }
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; margin-top: 40px; text-align: center; font-size: 12.5px; }
+  .sign div { border-top: 1px dotted #0f172a; padding-top: 6px; }
+  @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { max-width: none; padding: 0; } tr { page-break-inside: avoid; } thead { display: table-header-group; } }
+</style></head><body>
+<div class="bar"><span>รายงานสต็อกคงเหลือ • ${rows.length} รายการ</span><span><button class="g" onclick="window.opener && window.opener.downloadStockBalanceCSV && window.opener.downloadStockBalanceCSV()">⬇️ Excel</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
+<div class="sheet">
+  <div class="head"><div><h1>รายงานสต็อกคงเหลือ</h1><small>${e(shop)} • ณ วันที่ ${thDateShort(todayISO())}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
+  <div class="sum"><span>สินค้าทั้งหมด <b>${rows.length}</b> รายการ</span><span>มีของ <b>${have.length}</b></span><span style="color:#b91c1c">หมด <b>${out.length}</b></span><span>มูลค่าคงเหลือ <b>฿${m(totV)}</b></span></div>
+  <table>
+    <thead><tr><th class="c">#</th><th>รหัส</th><th>สินค้า</th><th class="r">คงเหลือ</th><th>หน่วย</th><th class="r">ราคา</th><th class="r">มูลค่า</th><th style="width:110px">หมายเหตุ</th></tr></thead>
+    <tbody>${rows.map((r, i) => `<tr class="${r.qty <= 0 ? 'zero' : ''}"><td class="c">${i + 1}</td><td>${e(r.p.product_code || "-")}</td><td>${e(r.p.product_name)}</td><td class="r q">${r.qty <= 0 ? "หมด" : n(r.qty)}</td><td>${e(r.unit)}</td><td class="r">${m(r.price)}</td><td class="r">${r.qty > 0 ? m(r.qty * r.price) : "-"}</td><td></td></tr>`).join("")}</tbody>
+    <tfoot><tr><td colspan="6">รวม ${rows.length} รายการ (มีของ ${have.length} • หมด ${out.length})</td><td class="r">฿${m(totV)}</td><td></td></tr></tfoot>
+  </table>
+  <div class="sign"><div>ผู้ส่งรายงาน (ร้าน)<br><br>วันที่ ........../........../..........</div><div>ผู้รับรายงาน (สโตว์)<br><br>วันที่ ........../........../..........</div></div>
+</div></body></html>`;
+  win.document.open(); win.document.write(html); win.document.close();
+}
+function downloadStockBalanceCSV(){
+  const rows = stockBalanceRows();
+  const f = v => Math.round(Number(v || 0) * 100) / 100;
+  downloadCSV(`stock-balance_${todayISO()}.csv`, [
+    ["รายงานสต็อกคงเหลือ", `ณ วันที่ ${thDateShort(todayISO())}`],
+    [],
+    ["#", "รหัส", "บาร์โค้ด", "สินค้า", "คงเหลือ", "หน่วย", "ราคา", "มูลค่า", "หมายเหตุ"],
+    ...rows.map((r, i) => [i + 1, r.p.product_code || "", r.p.barcode || "", r.p.product_name, f(r.qty), r.unit, f(r.price), f(Math.max(0, r.qty) * r.price), r.qty <= 0 ? "หมด" : ""]),
+    ["", "", "", "รวม", "", "", "", f(rows.reduce((a, r) => a + Math.max(0, r.qty) * r.price, 0)), ""]
+  ]);
+}
+window.printStockBalanceReport = printStockBalanceReport;
+window.downloadStockBalanceCSV = downloadStockBalanceCSV;
 
 
 function renderStockCardItem(p){

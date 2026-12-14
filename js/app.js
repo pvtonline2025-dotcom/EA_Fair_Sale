@@ -21400,7 +21400,12 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
     // (ไม่ลงน้ำหนักในรายงานขายรายวันแล้ว)
     return parts.join("<br>");
   };
+  // คืนสินค้า → แยกเป็นตารางใต้ยอดรวม แล้วสรุปยอดสุทธิ
+  const refundList4 = productSummaryList.filter(p => p.isRefund);
+  for (let k = productSummaryList.length - 1; k >= 0; k--) if (productSummaryList[k].isRefund) productSummaryList.splice(k, 1);
   const a4LineSum = productSummaryList.reduce((a, p) => a + p.total, 0);
+  const a4RefundSum = refundList4.reduce((a, p) => a + p.total, 0);       // ติดลบ
+  const a4RefundUnits = refundList4.reduce((a, p) => a + p.qty, 0);       // ติดลบ
   const billDiscounts = daySales.reduce((s, x) => s + (Number(x.discount_amount) || 0), 0);
   const totalDiscounts = totalItemDiscounts + billDiscounts;
   const grossTotal = totalRevenue + totalDiscounts;
@@ -21482,7 +21487,7 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
             <tfoot>
               <tr>
                 <td colspan="3" class="td-center" style="color:#000000; font-weight:800;">รวมทั้งหมด (${productSummaryList.length} รายการ)</td>
-                <td class="td-center" style="font-weight:900; color:#000000; font-size:11pt;">${Number(totalUnits).toLocaleString("th-TH", { maximumFractionDigits: 3 })}</td>
+                <td class="td-center" style="font-weight:900; color:#000000; font-size:11pt;">${Number(totalUnits - a4RefundUnits).toLocaleString("th-TH", { maximumFractionDigits: 3 })}</td>
                 <td></td>
                 <td class="td-right" style="color:#000; font-size:11.5pt; font-weight:900;">${money(a4LineSum)}</td>
                 <td></td>
@@ -21491,6 +21496,50 @@ function buildA4DailyReportHTML(targetDate, daySales, daySaleItems) {
           ` : ''}
         </table>
       </div>
+      ${refundList4.length ? `
+      <div class="a4-table-responsive" style="margin-top:10px;">
+        <table class="a4-table">
+          <thead>
+            <tr>
+              <th style="width:30px;" class="th-center">#</th>
+              <th>คืนสินค้า</th>
+              <th style="width:78px;" class="th-right">ราคา</th>
+              <th style="width:58px;" class="th-center">จำนวน</th>
+              <th style="width:50px;" class="th-center">หน่วย</th>
+              <th style="width:92px;" class="th-right">ผลรวม</th>
+              <th style="min-width:110px;">หมายเหตุ</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${refundList4.map((p, idx) => `
+              <tr>
+                <td class="td-center" style="color:#0f172a; font-weight:800;">${idx + 1}</td>
+                <td class="a4-pname">${escapeHtml(p.name)}</td>
+                <td class="td-right" style="color:#000;">${money(p.unitPrice)}</td>
+                <td class="td-center" style="font-weight:800; color:#b91c1c; font-size:10.5pt;">${Number(p.qty).toLocaleString("th-TH", { maximumFractionDigits: 3 })}</td>
+                <td class="td-center" style="color:#0f172a; font-weight:700;">${escapeHtml(p.unit)}</td>
+                <td class="td-right" style="font-weight:900; color:#b91c1c; font-size:10.5pt;">${money(p.total)}</td>
+                <td class="a4-note">${escapeHtml(String(p.priceNote || "").replace(/^คืนสินค้า\s*•?\s*/, "")) || "คืนสินค้า"}</td>
+              </tr>`).join('')}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="3" class="td-center" style="color:#000; font-weight:800;">รวมหักคืนสินค้า (${refundList4.length} รายการ)</td>
+              <td class="td-center" style="font-weight:900; color:#b91c1c; font-size:11pt;">${Number(a4RefundUnits).toLocaleString("th-TH", { maximumFractionDigits: 3 })}</td>
+              <td></td>
+              <td class="td-right" style="color:#b91c1c; font-size:11.5pt; font-weight:900;">${money(a4RefundSum)}</td>
+              <td></td>
+            </tr>
+            <tr>
+              <td colspan="3" class="td-center" style="color:#000; font-weight:900; font-size:11pt;">ยอดสุทธิหลังหักคืน</td>
+              <td class="td-center" style="font-weight:900; color:#000; font-size:11pt;">${Number(totalUnits).toLocaleString("th-TH", { maximumFractionDigits: 3 })}</td>
+              <td></td>
+              <td class="td-right" style="color:#000; font-size:12.5pt; font-weight:900; border-bottom:3px double #000;">${money(a4LineSum + a4RefundSum)}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>` : ''}
 
     </div>
   `;

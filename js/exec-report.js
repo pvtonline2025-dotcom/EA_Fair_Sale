@@ -23,7 +23,8 @@
     ['ตาข่ายกรองแสง', /ตาข่ายกรองแสง|^\s*\d+\s*%/],
     ['ตาข่ายแข็ง', /ตาข่ายแข็ง/],
     ['ผ้าปูกันหญ้า', /ผ้าปูกันหญ้า|กันหญ้า/],
-    ['พลาสติก / กรีนเฮ้าส์', /กรีนเฮ้าส์|กรีนเฮาส์|พลาสติก/],
+    ['พลาสติกปูบ่อ', /ปูบ่อ/],
+    ['กรีนเฮ้าส์', /กรีนเฮ้าส์|กรีนเฮาส์|พลาสติก/],
     ['ถุงขยะ', /ถุงขยะ/],
     ['ท่อ / สายยาง / ระบบน้ำ', /ท่อ|สายยาง|เทปน้ำ|น้ำหยด|น้ำพุ่ง|สปริงเกอร์|ข้อต่อ|วาล์ว/],
     ['อุปกรณ์การเกษตร', /ถาดเพาะ|บัวรดน้ำ|แกลลอน|กระถาง|ถุงเพาะ|กรรไกร|จอบ|เสียม/]
@@ -241,6 +242,7 @@
   <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td>${money(D.total)}</td></tr></tfoot></table></div>
 
   <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า แยกตามหมวด (${D.groups.length} หมวด • ${D.products.length} รายการ)</h2>
+  <div class="chart blk" style="margin-bottom:8px">${barList(D.groups.map((g, i) => ({ label: g.name, v: g.total, n: g.items.length, color: PAL[i % PAL.length] })), { sub: x => `(${pct(x.v, D.total)} • ${x.n} รายการ)` })}</div>
   <table class="grptbl"><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>
   ${D.groups.map(g => `<tbody>
     <tr class="gh"><td colspan="6">${esc(g.name)} <small>(${g.items.length} รายการ)</small></td></tr>
@@ -444,6 +446,16 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
       [T(''), T('รวม', 6), T('', 6), { v: D.units, s: 8 }, T('', 6), N(D.products.reduce((a, p) => a + p.total, 0), 5), { v: 1, s: 7 }]];
     const charts3 = top ? [{ anchor: { col: 9, row: 0, cols: 10, rows: 22 }, xml: barChartXml({ t: `สินค้าขายดี ${top} อันดับ (บาท)`, dir: 'bar', reverse: true, series: [{ name: 'ยอดขาย', nameRef: `${q(SN3)}!$F$1`, color: '#0EA5E9', catRef: `${q(SN3)}!$B$2:$B$${top + 1}`, cats: D.products.slice(0, top).map(p => p.name), valRef: `${q(SN3)}!$F$2:$F$${top + 1}`, vals: D.products.slice(0, top).map(p => p.total) }] }) }] : [];
 
+    // ---- ชีต: แยกหมวด (ยอดขายรายสินค้า แยกตามหมวด)
+    const SNG = 'แยกหมวด', gn = D.groups.length;
+    const sG = [[T('หมวด', 1), T('จำนวนรายการ', 1), T('ยอดขาย (บาท)', 1), T('สัดส่วน', 1)],
+      ...D.groups.map(g => [T(g.name), Q(g.items.length), N(g.total), pc(g.total, D.total)]),
+      [T('รวม', 6), { v: D.products.length, s: 8 }, N(D.groups.reduce((a, g) => a + g.total, 0), 5), { v: 1, s: 7 }]];
+    const chartsG = gn ? [
+      { anchor: { col: 5, row: 0, cols: 10, rows: 18 }, xml: barChartXml({ t: 'ยอดขายแยกตามหมวด (บาท)', dir: 'bar', reverse: true, series: [{ name: 'ยอดขาย', nameRef: `${q(SNG)}!$C$1`, color: '#0EA5E9', catRef: `${q(SNG)}!$A$2:$A$${gn + 1}`, cats: D.groups.map(g => g.name), valRef: `${q(SNG)}!$C$2:$C$${gn + 1}`, vals: D.groups.map(g => g.total) }] }) },
+      { anchor: { col: 5, row: 19, cols: 8, rows: 18 }, xml: pieChartXml({ t: 'สัดส่วนยอดขายตามหมวด', nameRef: `${q(SNG)}!$C$1`, name: 'ยอดขาย', catRef: `${q(SNG)}!$A$2:$A$${gn + 1}`, cats: D.groups.map(g => g.name), valRef: `${q(SNG)}!$C$2:$C$${gn + 1}`, vals: D.groups.map(g => g.total), colors: PAL.map(c => c.toUpperCase()) }) }
+    ] : [];
+
     // ---- ชีต 4: หมวดหมู่
     const cn = D.categories.length;
     const s4 = [[T('หมวดหมู่', 1), T('จำนวน (หน่วย)', 1), T('ยอดขาย', 1), T('สัดส่วน', 1)],
@@ -463,8 +475,8 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
     return [
       { name: SN1, rows: s1, widths: [30, 18, 34, 12], charts: charts1 },
       { name: SN2, rows: s2, widths: [20, 20], charts: charts2 },
+      { name: SNG, rows: sG, widths: [28, 14, 18, 10], charts: chartsG },
       { name: SN3, rows: s3, widths: [8, 46, 13, 10, 8, 15, 10, 24], charts: charts3 },
-      { name: SN4, rows: s4, widths: [28, 15, 16, 10], charts: charts4 }
     ];
   }
 

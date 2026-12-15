@@ -18,6 +18,24 @@
   const today = () => (typeof todayISO === 'function' ? todayISO() : new Date().toISOString().slice(0, 10));
   const pay = s => (typeof salePay === 'function' ? salePay(s) : (s.payment_method === 'cash' || !s.payment_method ? { cash: Number(s.total_amount || 0), qr: 0 } : { cash: 0, qr: Number(s.total_amount || 0) }));
 
+  // หมวดสินค้าสำหรับตารางรายสินค้า: ใช้หมวดที่ตั้งไว้ ถ้าไม่ได้ตั้ง (ทั่วไป) แยกจากชื่อสินค้า
+  const GROUPS = [
+    ['ตาข่ายกรองแสง', /ตาข่ายกรองแสง|^\s*\d+\s*%/],
+    ['ตาข่ายแข็ง', /ตาข่ายแข็ง/],
+    ['ผ้าปูกันหญ้า', /ผ้าปูกันหญ้า|กันหญ้า/],
+    ['พลาสติก / กรีนเฮ้าส์', /กรีนเฮ้าส์|กรีนเฮาส์|พลาสติก/],
+    ['ถุงขยะ', /ถุงขยะ/],
+    ['ท่อ / สายยาง / ระบบน้ำ', /ท่อ|สายยาง|เทปน้ำ|น้ำหยด|น้ำพุ่ง|สปริงเกอร์|ข้อต่อ|วาล์ว/],
+    ['อุปกรณ์การเกษตร', /ถาดเพาะ|บัวรดน้ำ|แกลลอน|กระถาง|ถุงเพาะ|กรรไกร|จอบ|เสียม/]
+  ];
+  function groupOf(p, name) {
+    const c = String(p?.category || '').trim();
+    if (c && !/^(สินค้า)?ทั่วไป$/.test(c)) return c;
+    const n = String(name || p?.product_name || '');
+    const g = GROUPS.find(([, re]) => re.test(n));
+    return g ? g[0] : 'อื่นๆ';
+  }
+
   // =========================================================
   // ข้อมูล (ตรงกับหน้า Dashboard)
   // =========================================================
@@ -52,7 +70,7 @@
         const line = Number(i.line_total ?? (Number(i.unit_price || 0) * Number(i.qty || 0))) || 0;
         units += Number(i.qty || 0);
         const key = p?.product_name || i.product_name || 'ไม่ระบุ';
-        const pr = prod[key] || (prod[key] = { name: key, code: p?.product_code || '', unit: p?.unit || i.unit || 'ชิ้น', qty: 0, total: 0 });
+        const pr = prod[key] || (prod[key] = { name: key, code: p?.product_code || '', unit: p?.unit || i.unit || 'ชิ้น', group: groupOf(p, key), qty: 0, total: 0 });
         pr.qty += Number(i.qty || 0); pr.total += line;
         const c = p?.category || 'สินค้าทั่วไป';
         const cc = cat[c] || (cat[c] = { name: c, qty: 0, total: 0 });
@@ -63,6 +81,9 @@
     const disc = billDisc + itemDisc;
     const products = Object.values(prod).filter(p => p.qty || p.total).sort((a, b) => b.total - a.total);
     const categories = Object.values(cat).filter(c => c.qty || c.total).sort((a, b) => b.total - a.total);
+    const gmap = {};
+    products.forEach(p => { const g = gmap[p.group] || (gmap[p.group] = { name: p.group, qty: 0, total: 0, items: [] }); g.items.push(p); g.qty += p.qty; g.total += p.total; });
+    const groups = Object.values(gmap).sort((a, b) => (a.name === 'อื่นๆ') - (b.name === 'อื่นๆ') || b.total - a.total);
     const peak = days.reduce((m, d) => (!m || d.total > m.total ? d : m), null);
     const low = days.reduce((m, d) => (!m || d.total < m.total ? d : m), null);
     const label = range.start === range.end ? `วันที่ ${thDate(range.start)}` : `${thDate(range.start)} ถึง ${thDate(range.end)}`;
@@ -70,7 +91,7 @@
       range, label, total, gross: total + disc, disc, bills, avg: bills ? total / bills : 0, units,
       refundTotal: 0, refundN: 0, other: 0, swap: 0,
       activeDays: days.length, dailyAvg: days.length ? total / days.length : 0,
-      cash, qr, cashBills, qrBills, splitBills, days, products, categories, terminals: [], peak, low,
+      cash, qr, cashBills, qrBills, splitBills, days, products, groups, categories, terminals: [], peak, low,
       shop: (state.settings && (state.settings.shopName || state.settings.storeName)) || 'EA Fair Sale'
     };
   }
@@ -170,11 +191,13 @@
   tbody tr:nth-child(even) td { background: #f8fafc; } tfoot td { font-weight: 800; background: #f1f5f9; } tr.pk td { background: #fef3c7 !important; }
   .chart { border: 1px solid #e2e8f0; padding: 8px; }
   table.daytbl { width: 60%; margin: 4px auto 0; } table.daytbl th, table.daytbl td { text-align: center; padding: 3px 10px; font-variant-numeric: tabular-nums; } table.daytbl td:first-child, table.daytbl th:first-child { width: 50%; }
+  table.grptbl tr.gh td { background: #e0f2fe !important; font-weight: 800; color: #0c4a6e; padding-top: 5px; } table.grptbl tr.gh small { font-weight: 400; color: #475569; }
+  table.grptbl tr.gs td { background: #f1f5f9 !important; font-weight: 800; border-bottom: 2px solid #94a3b8; } table.grptbl tbody { page-break-inside: auto; } table.grptbl tr.gh { page-break-after: avoid; }
   .note { margin-top: 12px; font-size: 9.5px; color: #64748b; }
   .pb { page-break-before: always; }
   .blk { page-break-inside: avoid; break-inside: avoid; }
   h2 { page-break-after: avoid; break-after: avoid; }
-  @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { max-width: none; padding: 0; } tr, .chart, .kpis, .row2 { page-break-inside: avoid; } thead { display: table-header-group; } }
+  @media print { body { background: #fff; padding: 0; } .bar { display: none; } .sheet { max-width: none; padding: 0; } tr, .chart, .kpis, .row2 { page-break-inside: avoid; } thead { display: table-header-group; } tfoot { display: table-row-group; } }
 </style></head><body>
 <div class="bar"><span>รายงานสรุปผู้บริหาร • ${esc(D.label)}</span><span><button class="g" onclick="window.opener && window.opener.eaExecReportExcel && window.opener.eaExecReportExcel()">⬇️ Excel พร้อมกราฟ</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
 <div class="sheet">
@@ -217,10 +240,14 @@
   <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
   <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td>${money(D.total)}</td></tr></tfoot></table></div>
 
-  <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า (ทั้งหมด ${D.products.length} รายการ)</h2>
-  <table><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>
-  <tbody>${D.products.map((p, i) => `<tr><td class="r">${i + 1}</td><td>${esc(p.name)}</td><td class="r">${int(p.qty)}</td><td>${esc(p.unit)}</td><td class="r">${money(p.total)}</td><td class="r">${pct(p.total, D.total)}</td></tr>`).join('')}</tbody>
-  <tfoot><tr><td></td><td>รวม</td><td class="r">${int(D.units)}</td><td></td><td class="r">${money(D.products.reduce((a, p) => a + p.total, 0))}</td><td class="r">100%</td></tr></tfoot></table>
+  <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า แยกตามหมวด (${D.groups.length} หมวด • ${D.products.length} รายการ)</h2>
+  <table class="grptbl"><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>
+  ${D.groups.map(g => `<tbody>
+    <tr class="gh"><td colspan="6">${esc(g.name)} <small>(${g.items.length} รายการ)</small></td></tr>
+    ${g.items.map((p, i) => `<tr><td class="r">${i + 1}</td><td>${esc(p.name)}</td><td class="r">${int(p.qty)}</td><td>${esc(p.unit)}</td><td class="r">${money(p.total)}</td><td class="r">${pct(p.total, D.total)}</td></tr>`).join('')}
+    <tr class="gs"><td></td><td>รวม ${esc(g.name)}</td><td class="r"></td><td></td><td class="r">${money(g.total)}</td><td class="r">${pct(g.total, D.total)}</td></tr>
+  </tbody>`).join('')}
+  <tfoot><tr><td></td><td>รวมทั้งหมด</td><td class="r"></td><td></td><td class="r">${money(D.products.reduce((a, p) => a + p.total, 0))}</td><td class="r">100%</td></tr></tfoot></table>
 
   <div class="note">ยอดขายรายวันตรงกับยอด "รวมทั้งหมด" ในรายงานสรุปยอดขายรายวันของแต่ละวัน • ข้อมูลตามช่วงวันที่ที่เลือกในหน้า Dashboard • ไม่รวมบิลที่ยกเลิก • ยอดเงินสด/โอนแยกตามการชำระจริง (บิลแบ่งจ่ายแยกให้ทั้ง 2 ช่อง)</div>
 </div></body></html>`;
@@ -412,10 +439,10 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
 
     // ---- ชีต 3: รายสินค้า
     const pn = D.products.length, top = Math.min(10, pn);
-    const s3 = [[T('อันดับ', 1), T('สินค้า', 1), T('รหัส', 1), T('จำนวน', 1), T('หน่วย', 1), T('ยอดขาย', 1), T('สัดส่วน', 1)],
-      ...D.products.map((p, i) => [Q(i + 1), T(p.name), T(p.code), Q(p.qty), T(p.unit), N(p.total), pc(p.total, D.total)]),
+    const s3 = [[T('อันดับ', 1), T('สินค้า', 1), T('รหัส', 1), T('จำนวน', 1), T('หน่วย', 1), T('ยอดขาย', 1), T('สัดส่วน', 1), T('หมวด', 1)],
+      ...D.products.map((p, i) => [Q(i + 1), T(p.name), T(p.code), Q(p.qty), T(p.unit), N(p.total), pc(p.total, D.total), T(p.group)]),
       [T(''), T('รวม', 6), T('', 6), { v: D.units, s: 8 }, T('', 6), N(D.products.reduce((a, p) => a + p.total, 0), 5), { v: 1, s: 7 }]];
-    const charts3 = top ? [{ anchor: { col: 8, row: 0, cols: 10, rows: 22 }, xml: barChartXml({ t: `สินค้าขายดี ${top} อันดับ (บาท)`, dir: 'bar', reverse: true, series: [{ name: 'ยอดขาย', nameRef: `${q(SN3)}!$F$1`, color: '#0EA5E9', catRef: `${q(SN3)}!$B$2:$B$${top + 1}`, cats: D.products.slice(0, top).map(p => p.name), valRef: `${q(SN3)}!$F$2:$F$${top + 1}`, vals: D.products.slice(0, top).map(p => p.total) }] }) }] : [];
+    const charts3 = top ? [{ anchor: { col: 9, row: 0, cols: 10, rows: 22 }, xml: barChartXml({ t: `สินค้าขายดี ${top} อันดับ (บาท)`, dir: 'bar', reverse: true, series: [{ name: 'ยอดขาย', nameRef: `${q(SN3)}!$F$1`, color: '#0EA5E9', catRef: `${q(SN3)}!$B$2:$B$${top + 1}`, cats: D.products.slice(0, top).map(p => p.name), valRef: `${q(SN3)}!$F$2:$F$${top + 1}`, vals: D.products.slice(0, top).map(p => p.total) }] }) }] : [];
 
     // ---- ชีต 4: หมวดหมู่
     const cn = D.categories.length;
@@ -436,7 +463,7 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
     return [
       { name: SN1, rows: s1, widths: [30, 18, 34, 12], charts: charts1 },
       { name: SN2, rows: s2, widths: [20, 20], charts: charts2 },
-      { name: SN3, rows: s3, widths: [8, 46, 13, 10, 8, 15, 10], charts: charts3 },
+      { name: SN3, rows: s3, widths: [8, 46, 13, 10, 8, 15, 10, 24], charts: charts3 },
       { name: SN4, rows: s4, widths: [28, 15, 16, 10], charts: charts4 }
     ];
   }

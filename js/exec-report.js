@@ -31,6 +31,7 @@
     ['ท่อ LDPE', /ท่อ|สปริงเกอร์|ข้อต่อ|วาล์ว|น้ำหยด|น้ำพุ่ง/]
   ];
   function groupOf(p, name) {
+    if (typeof window.eaProductGroup === 'function') return window.eaProductGroup(p, name);
     const c = String(p?.category || '').trim();
     if (c && !/^(สินค้า)?ทั่วไป$/.test(c)) return c;
     const n = String(name || p?.product_name || '');

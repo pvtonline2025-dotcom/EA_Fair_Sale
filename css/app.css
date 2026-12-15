@@ -11235,3 +11235,7 @@ html body .a4-refund-btn { background: #ea580c !important; border-color: #ea580c
 html[data-color-mode="light"] dialog.rf-dialog, html[data-color-mode="light"] .rf-head { background: #fff; color: #0f172a; }
 html[data-color-mode="light"] .rf-input { background: #f8fafc; border-color: #cbd5e1; }
 html[data-color-mode="light"] .rf-sugg button { background: #fff; }
+/* Dashboard: สัดส่วนยอดขายตามหมวด (V2.34) */
+.cat-donut-wrap { display: flex; justify-content: center; margin: 4px 0 12px; color: #e2e8f0; }
+html[data-color-mode="light"] .cat-donut-wrap { color: #0f172a; }
+.cat-dot { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: middle; }

@@ -11445,16 +11445,28 @@ function renderDashboardAll(){
     if(!peakBillsObj || v.bills > peakBillsObj.bills) peakBillsObj = { date: d, ...v };
   }
 
-  // Category breakdown
+  // Category breakdown (แยกหมวดจากชื่อสินค้า + ใบจองที่ลูกค้ามารับ − คืนสินค้า)
   const categoryMap = {};
-  filteredItems.forEach(i => {
-    const p = productById(i.product_id) || state.products.find(x => x.product_name === i.product_name);
-    const cat = p?.category || "สินค้าทั่วไป";
-    if(!categoryMap[cat]) categoryMap[cat] = { name: cat, qty: 0, revenue: 0 };
-    categoryMap[cat].qty += Number(i.qty || 0);
-    categoryMap[cat].revenue += Number(i.line_total || (Number(i.unit_price || 0) * Number(i.qty || 0)));
-  });
-  const categoryList = Object.values(categoryMap).sort((a,b) => b.revenue - a.revenue);
+  const addCat = (pid, name, qty, amt) => {
+    const p = (pid ? productById(pid) : null) || state.products.find(x => x.product_name === name);
+    const cat = productGroup(p, name || p?.product_name);
+    if(!categoryMap[cat]) categoryMap[cat] = { name: cat, qty: 0, revenue: 0, items: new Set() };
+    categoryMap[cat].qty += qty; categoryMap[cat].revenue += amt;
+    categoryMap[cat].items.add(p?.id || name);
+  };
+  filteredItems.forEach(i => addCat(i.product_id, i.product_name, Number(i.qty || 0), Number(i.line_total || (Number(i.unit_price || 0) * Number(i.qty || 0)))));
+  if(typeof window.eaReservationSaleRows === "function" && range.start && range.end){
+    const d0 = new Date(range.start + "T00:00:00"), d1 = new Date(range.end + "T00:00:00");
+    for(let d = new Date(d0), n = 0; d <= d1 && n < 400; d.setDate(d.getDate() + 1), n++){
+      const iso = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+      let rows = []; try { rows = window.eaReservationSaleRows(iso) || []; } catch(_){ rows = []; }
+      rows.forEach(r => { if(Number(r.amount || 0) || Number(r.qty || 0)) addCat(r.pid, r.name, Number(r.qty || 0), Number(r.amount || 0)); });
+    }
+  }
+  refundList().filter(r => r.date >= range.start && r.date <= range.end).forEach(r => addCat(r.pid, r.name, -r.qty, -r.amount));
+  const categoryList = Object.values(categoryMap).filter(c => c.revenue || c.qty)
+    .map(c => ({ ...c, n: c.items.size }))
+    .sort((a,b) => (a.name === "อื่นๆ") - (b.name === "อื่นๆ") || b.revenue - a.revenue);
 
   // Top products
   const productTotals = {};
@@ -11697,21 +11709,23 @@ function renderDashboardAll(){
     <!-- Category Breakdown & Top 10 Best Sellers -->
     <div class="dashboard-grid">
       ${card("สัดส่วนยอดขายตามหมวดหมู่สะสม", `
+        ${categoryList.length ? `<div class="cat-donut-wrap">${groupDonutSvg(categoryList, total)}</div>` : ""}
         <div style="display:flex; flex-direction:column;">
-          ${categoryList.map(c => {
+          ${categoryList.map((c, ci) => {
             const pct = total > 0 ? ((c.revenue / total) * 100).toFixed(1) : "0.0";
+            const col = EA_GROUP_COLORS[ci % EA_GROUP_COLORS.length];
             return `
               <div class="category-bar-row">
                 <div class="category-bar-meta">
-                  <span class="category-bar-name">${escapeHtml(c.name)}</span>
+                  <span class="category-bar-name"><i class="cat-dot" style="background:${col}"></i>${escapeHtml(c.name)}</span>
                   <div class="category-bar-figures">
-                    <span style="color:#94a3b8; font-size:12px;">${c.qty} ชิ้น</span>
+                    <span style="color:#94a3b8; font-size:12px;">${c.n} รายการ</span>
                     <strong>฿${money(c.revenue)}</strong>
                     <span style="color:#38bdf8; font-size:12px; font-weight:700;">${pct}%</span>
                   </div>
                 </div>
                 <div class="category-bar-track">
-                  <div class="category-bar-fill" style="width:${pct}%;"></div>
+                  <div class="category-bar-fill" style="width:${Math.max(0, Math.min(100, Number(pct)))}%; background:${col};"></div>
                 </div>
               </div>
             `;
@@ -11782,6 +11796,40 @@ function mountAllDaysSalesChart(containerId, customSales = null){
     }, 150);
   });
   allDaysChartResizeObserver.observe(viewport);
+}
+
+// หมวดสินค้าสำหรับรายงาน/Dashboard: ใช้หมวดที่ตั้งไว้ ถ้าไม่ได้ตั้ง (ทั่วไป) แยกจากชื่อสินค้า
+const EA_PRODUCT_GROUPS = [
+  ["อุปกรณ์การเกษตร", /ตาข่ายแข็ง|หมุด|ถาดเพาะ|บัวรดน้ำ|แกลลอน|กระถาง|ถุงเพาะ|กรรไกร|จอบ|เสียม/],
+  ["ตาข่ายกรองแสง", /ตาข่ายกรองแสง|^\s*\d+\s*%/],
+  ["ผ้าปูกันหญ้า", /ผ้าปูกันหญ้า|กันหญ้า/],
+  ["พลาสติกปูบ่อ", /ปูบ่อ/],
+  ["กรีนเฮ้าส์", /กรีนเฮ้าส์|กรีนเฮาส์|พลาสติก/],
+  ["ถุงขยะ", /ถุงขยะ/],
+  ["สายยาง", /สายยาง/],
+  ["เทปน้ำหยด / น้ำพุ่ง", /เทป/],
+  ["ท่อ LDPE", /ท่อ|สปริงเกอร์|ข้อต่อ|วาล์ว|น้ำหยด|น้ำพุ่ง/]
+];
+function productGroup(p, name){
+  const c = String(p?.category || "").trim();
+  if(c && !/^(สินค้า)?ทั่วไป$/.test(c)) return c;
+  const n = String(name || p?.product_name || "");
+  const g = EA_PRODUCT_GROUPS.find(([, re]) => re.test(n));
+  return g ? g[0] : "อื่นๆ";
+}
+window.eaProductGroup = productGroup;
+const EA_GROUP_COLORS = ["#0ea5e9", "#10b981", "#f59e0b", "#8b5cf6", "#ef4444", "#14b8a6", "#ec4899", "#64748b", "#84cc16", "#f97316"];
+function groupDonutSvg(list, total, size = 180){
+  const tot = list.reduce((a, c) => a + Math.max(0, c.revenue), 0) || 1, cx = size / 2, cy = size / 2, r = size / 2 - 4, ri = r * 0.6;
+  let a0 = -Math.PI / 2, g = "";
+  list.forEach((c, i) => {
+    const v = Math.max(0, c.revenue); if(!v) return;
+    const a1 = a0 + v / tot * Math.PI * 2 - (v >= tot ? 0.0001 : 0), big = a1 - a0 > Math.PI ? 1 : 0;
+    const P = (rr, a) => `${(cx + rr * Math.cos(a)).toFixed(2)} ${(cy + rr * Math.sin(a)).toFixed(2)}`;
+    g += `<path d="M ${P(r, a0)} A ${r} ${r} 0 ${big} 1 ${P(r, a1)} L ${P(ri, a1)} A ${ri} ${ri} 0 ${big} 0 ${P(ri, a0)} Z" fill="${EA_GROUP_COLORS[i % EA_GROUP_COLORS.length]}"/>`;
+    a0 = a1;
+  });
+  return `<svg viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="สัดส่วนยอดขายตามหมวด">${g}<text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="12" fill="#94a3b8">${list.length} หมวด</text><text x="${cx}" y="${cy + 16}" text-anchor="middle" font-size="14" font-weight="800" fill="currentColor">฿${Math.round(total / 1000).toLocaleString("th-TH")}k</text></svg>`;
 }
 
 // Dashboard: ใบจองที่ลูกค้ามารับ (+) และคืนสินค้า (−) ในช่วงวันที่ → ปรับยอดให้ตรงกับรายงานรายวัน

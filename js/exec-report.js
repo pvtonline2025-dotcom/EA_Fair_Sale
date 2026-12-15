@@ -169,6 +169,7 @@
   th { background: #0f172a; color: #fff; font-size: 11.5px; text-align: left; } .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   tbody tr:nth-child(even) td { background: #f8fafc; } tfoot td { font-weight: 800; background: #f1f5f9; } tr.pk td { background: #fef3c7 !important; }
   .chart { border: 1px solid #e2e8f0; padding: 8px; }
+  table.daytbl { width: 60%; margin: 4px auto 0; } table.daytbl th, table.daytbl td { text-align: center; padding: 5px 10px; font-variant-numeric: tabular-nums; } table.daytbl td:first-child, table.daytbl th:first-child { width: 50%; }
   .note { margin-top: 14px; font-size: 11px; color: #64748b; }
   .pb { page-break-before: always; }
   .blk { page-break-inside: avoid; break-inside: avoid; }
@@ -212,9 +213,9 @@
   ${D.categories.length > 1 ? `<div class="blk"><h2>4) ยอดขายตามหมวดหมู่</h2><div class="chart">${barList(D.categories.map((c, i) => ({ label: c.name, v: c.total, qty: c.qty, color: PAL[i % PAL.length] })), { sub: x => `(${int(x.qty)} หน่วย • ${pct(x.v, D.total)})` })}</div></div>` : ''}
 
   <h2 class="pb">${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
-  <table><thead><tr><th>วันที่</th><th class="r">ยอดขาย (บาท)</th></tr></thead>
-  <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td class="r"><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
-  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td class="r">${money(D.total)}</td></tr></tfoot></table>
+  <table class="daytbl"><thead><tr><th>วันที่</th><th>ยอดขาย (บาท)</th></tr></thead>
+  <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
+  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td>${money(D.total)}</td></tr></tfoot></table>
 
   <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า (ทั้งหมด ${D.products.length} รายการ)</h2>
   <table><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>

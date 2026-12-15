@@ -149,28 +149,28 @@
 <style>
   @page { size: A4 portrait; margin: 10mm; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 20px; background: #e2e8f0; color: #0f172a; font-family: 'Sarabun', 'Prompt', Tahoma, sans-serif; font-size: 12.5px; }
+  body { margin: 0; padding: 20px; background: #e2e8f0; color: #0f172a; font-family: 'Sarabun', 'Prompt', Tahoma, sans-serif; font-size: 11px; }
   .bar { max-width: 900px; margin: 0 auto 14px; display: flex; justify-content: space-between; align-items: center; gap: 10px; background: #0f172a; color: #fff; padding: 10px 14px; }
   .bar button { border: 0; padding: 8px 16px; font: inherit; font-weight: 800; cursor: pointer; background: #0284c7; color: #fff; }
   .bar button.g { background: #16a34a; }
   .sheet { max-width: 900px; margin: 0 auto; background: #fff; padding: 24px 28px; }
   .head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 4px solid #0f172a; padding-bottom: 10px; }
-  h1 { margin: 0; font-size: 22px; } .head small { color: #475569; font-size: 13px; } .head .r { text-align: right; font-size: 12px; color: #334155; }
-  h2 { font-size: 15px; margin: 20px 0 8px; padding-left: 8px; border-left: 4px solid #0ea5e9; }
+  h1 { margin: 0; font-size: 18px; } .head small { color: #475569; font-size: 11.5px; } .head .r { text-align: right; font-size: 10.5px; color: #334155; }
+  h2 { font-size: 13px; margin: 16px 0 6px; padding-left: 8px; border-left: 4px solid #0ea5e9; }
   .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 14px; }
   .kpi { border: 1px solid #cbd5e1; border-top: 4px solid #0ea5e9; padding: 8px 10px; }
-  .kpi span { display: block; font-size: 11px; font-weight: 800; color: #475569; } .kpi b { display: block; font-size: 19px; margin: 2px 0; } .kpi em { font-style: normal; font-size: 11px; color: #475569; }
+  .kpi span { display: block; font-size: 10px; font-weight: 800; color: #475569; } .kpi b { display: block; font-size: 15.5px; margin: 2px 0; } .kpi em { font-style: normal; font-size: 10px; color: #475569; }
   .kpi.o { border-top-color: #f59e0b; } .kpi.g { border-top-color: #10b981; } .kpi.p { border-top-color: #8b5cf6; } .kpi.c { border-top-color: #06b6d4; }
   .hl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
-  .hl div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 7px 10px; font-size: 12px; } .hl b { font-size: 13px; }
+  .hl div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px 9px; font-size: 10.5px; } .hl b { font-size: 11.5px; }
   .row2 { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: center; }
-  .legend div { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; } .legend i { width: 12px; height: 12px; display: inline-block; }
-  table { width: 100%; border-collapse: collapse; margin-top: 4px; } th, td { border: 1px solid #cbd5e1; padding: 4px 7px; }
-  th { background: #0f172a; color: #fff; font-size: 11.5px; text-align: left; } .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .legend div { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 11.5px; } .legend i { width: 12px; height: 12px; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; margin-top: 4px; } th, td { border: 1px solid #cbd5e1; padding: 3px 6px; }
+  th { background: #0f172a; color: #fff; font-size: 10.5px; text-align: left; } .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
   tbody tr:nth-child(even) td { background: #f8fafc; } tfoot td { font-weight: 800; background: #f1f5f9; } tr.pk td { background: #fef3c7 !important; }
   .chart { border: 1px solid #e2e8f0; padding: 8px; }
-  table.daytbl { width: 60%; margin: 4px auto 0; } table.daytbl th, table.daytbl td { text-align: center; padding: 5px 10px; font-variant-numeric: tabular-nums; } table.daytbl td:first-child, table.daytbl th:first-child { width: 50%; }
-  .note { margin-top: 14px; font-size: 11px; color: #64748b; }
+  table.daytbl { width: 60%; margin: 4px auto 0; } table.daytbl th, table.daytbl td { text-align: center; padding: 3px 10px; font-variant-numeric: tabular-nums; } table.daytbl td:first-child, table.daytbl th:first-child { width: 50%; }
+  .note { margin-top: 12px; font-size: 9.5px; color: #64748b; }
   .pb { page-break-before: always; }
   .blk { page-break-inside: avoid; break-inside: avoid; }
   h2 { page-break-after: avoid; break-after: avoid; }
@@ -178,7 +178,7 @@
 </style></head><body>
 <div class="bar"><span>รายงานสรุปผู้บริหาร • ${esc(D.label)}</span><span><button class="g" onclick="window.opener && window.opener.eaExecReportExcel && window.opener.eaExecReportExcel()">⬇️ Excel พร้อมกราฟ</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
 <div class="sheet">
-  <div class="head"><div><h1>รายงานสรุปผลการขาย (สำหรับผู้บริหาร)</h1><small>${esc(D.shop)} • ${esc(D.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
+  <div class="head"><div><h1>รายงานสรุปผลการขาย</h1><small>${esc(D.shop)} • ${esc(D.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
 
   <div class="kpis">
     <div class="kpi"><span>ยอดขายสุทธิ</span><b>฿${money(D.total)}</b><em>${int(D.bills)} บิล • เฉลี่ย ฿${money(D.avg)}/บิล</em></div>
@@ -372,7 +372,7 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
     const pc = (a, b) => ({ v: b ? a / b : 0, s: 7 });
     // ---- ชีต 1: สรุปภาพรวม
     const s1 = [
-      [T('รายงานสรุปผลการขาย (สำหรับผู้บริหาร)', 4)],
+      [T('รายงานสรุปผลการขาย', 4)],
       [T(`${D.shop} • ${D.label} • พิมพ์ ${thDate(today())}`, 9)],
       null,
       [T('ตัวชี้วัด', 1), T('ค่า', 1), T('หมายเหตุ', 1)],

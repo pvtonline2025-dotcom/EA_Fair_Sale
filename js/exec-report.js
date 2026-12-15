@@ -217,15 +217,11 @@
   ${D.categories.length > 1 ? `<div class="blk"><h2>4) ยอดขายตามหมวดหมู่</h2><div class="chart">${barList(D.categories.map((c, i) => ({ label: c.name, v: c.total, qty: c.qty, color: PAL[i % PAL.length] })), { sub: x => `(${int(x.qty)} หน่วย • ${pct(x.v, D.total)})` })}</div></div>` : ''}
 
   <h2 class="pb">${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
-  <table><thead><tr><th>วันที่</th><th class="r">บิล</th><th class="r">หน่วย</th><th class="r">เงินสด</th><th class="r">โอน/QR</th>${D.other ? '<th class="r">ใบจอง</th>' : ''}<th class="r">ยอดขาย</th><th class="r">เฉลี่ย/บิล</th></tr></thead>
-  <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td class="r">${int(d.bills)}</td><td class="r">${int(d.units)}</td><td class="r">${money(d.cash)}</td><td class="r">${money(d.qr)}</td>${D.other ? `<td class="r">${d.other ? money(d.other) : '-'}</td>` : ''}<td class="r"><b>${money(d.total)}</b></td><td class="r">${money(d.bills ? d.total / d.bills : 0)}</td></tr>`).join('')}</tbody>
-  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td class="r">${int(D.bills)}</td><td class="r">${int(D.units)}</td><td class="r">${money(D.cash)}</td><td class="r">${money(D.qr)}</td>${D.other ? `<td class="r">${money(D.other)}</td>` : ''}<td class="r">${money(D.total)}</td><td class="r">${money(D.avg)}</td></tr></tfoot></table>
+  <table><thead><tr><th>วันที่</th><th class="r">เงินสด</th><th class="r">โอน/QR</th><th class="r">ยอดเงินที่ส่ง (รวม)</th></tr></thead>
+  <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td class="r">${money(d.cash)}</td><td class="r">${money(d.qr)}</td><td class="r"><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
+  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td class="r">${money(D.cash)}</td><td class="r">${money(D.qr)}</td><td class="r">${money(D.total)}</td></tr></tfoot></table>
 
-  ${D.terminals.length ? `<h2>${D.categories.length > 1 ? '6' : '5'}) แยกตามจุดขาย</h2>
-  <table><thead><tr><th>จุดขาย</th><th class="r">บิล</th><th class="r">เงินสด</th><th class="r">โอน/QR</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>
-  <tbody>${D.terminals.map(t => `<tr><td>${esc(t.code)}</td><td class="r">${int(t.bills)}</td><td class="r">${money(t.cash)}</td><td class="r">${money(t.qr)}</td><td class="r"><b>${money(t.total)}</b></td><td class="r">${pct(t.total, D.total)}</td></tr>`).join('')}</tbody></table>` : ''}
-
-  <h2>${D.categories.length > 1 ? '7' : '6'}) ยอดขายรายสินค้า (ทั้งหมด ${D.products.length} รายการ)</h2>
+  <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า (ทั้งหมด ${D.products.length} รายการ)</h2>
   <table><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>
   <tbody>${D.products.map((p, i) => `<tr><td class="r">${i + 1}</td><td>${esc(p.name)}</td><td class="r">${int(p.qty)}</td><td>${esc(p.unit)}</td><td class="r">${money(p.total)}</td><td class="r">${pct(p.total, D.total)}</td></tr>`).join('')}</tbody>
   <tfoot><tr><td></td><td>รวม</td><td class="r">${int(D.units)}</td><td></td><td class="r">${money(D.products.reduce((a, p) => a + p.total, 0))}</td><td class="r">100%</td></tr></tfoot></table>
@@ -409,16 +405,15 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
 
     // ---- ชีต 2: รายวัน
     const dn = D.days.length, dEnd = dn + 1;
-    const s2 = [[T('วันที่', 1), T('บิล', 1), T('หน่วย', 1), T('เงินสด', 1), T('โอน/QR', 1), T('ยอดขาย', 1), T('เฉลี่ย/บิล', 1)],
-      ...D.days.map(d => [T(thDate(d.date)), Q(d.bills), Q(d.units), N(d.cash), N(d.qr), N(d.total), N(d.bills ? d.total / d.bills : 0)]),
-      [T('รวม', 6), { v: D.bills, s: 8 }, { v: D.units, s: 8 }, N(D.cash, 5), N(D.qr, 5), N(D.total, 5), N(D.avg, 5)]];
+    const s2 = [[T('วันที่', 1), T('เงินสด', 1), T('โอน/QR', 1), T('ยอดเงินที่ส่ง (รวม)', 1)],
+      ...D.days.map(d => [T(thDate(d.date)), N(d.cash), N(d.qr), N(d.total)]),
+      [T('รวม', 6), N(D.cash, 5), N(D.qr, 5), N(D.total, 5)]];
     const cats2 = D.days.map(d => thDate(d.date));
     const charts2 = dn ? [
-      { anchor: { col: 8, row: 0, cols: 10, rows: 18 }, xml: barChartXml({ t: 'ยอดขายรายวัน (บาท)', series: [{ name: 'ยอดขาย', nameRef: `${q(SN2)}!$F$1`, color: '#0EA5E9', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$F$2:$F$${dEnd}`, vals: D.days.map(d => d.total) }] }) },
-      { anchor: { col: 8, row: 19, cols: 10, rows: 18 }, xml: barChartXml({ t: 'เงินสด / โอน รายวัน (บาท)', stacked: true, labels: false, series: [
-        { name: 'เงินสด', nameRef: `${q(SN2)}!$D$1`, color: '#10B981', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$D$2:$D$${dEnd}`, vals: D.days.map(d => d.cash) },
-        { name: 'โอน/QR', nameRef: `${q(SN2)}!$E$1`, color: '#8B5CF6', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$E$2:$E$${dEnd}`, vals: D.days.map(d => d.qr) }] }) },
-      { anchor: { col: 8, row: 38, cols: 10, rows: 16 }, xml: barChartXml({ t: 'จำนวนบิลรายวัน', series: [{ name: 'บิล', nameRef: `${q(SN2)}!$B$1`, color: '#F59E0B', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$B$2:$B$${dEnd}`, vals: D.days.map(d => d.bills) }] }) }
+      { anchor: { col: 5, row: 0, cols: 10, rows: 18 }, xml: barChartXml({ t: 'ยอดขายรายวัน (บาท)', series: [{ name: 'ยอดขาย', nameRef: `${q(SN2)}!$D$1`, color: '#0EA5E9', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$D$2:$D$${dEnd}`, vals: D.days.map(d => d.total) }] }) },
+      { anchor: { col: 5, row: 19, cols: 10, rows: 18 }, xml: barChartXml({ t: 'เงินสด / โอน รายวัน (บาท)', stacked: true, labels: false, series: [
+        { name: 'เงินสด', nameRef: `${q(SN2)}!$B$1`, color: '#10B981', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$B$2:$B$${dEnd}`, vals: D.days.map(d => d.cash) },
+        { name: 'โอน/QR', nameRef: `${q(SN2)}!$C$1`, color: '#8B5CF6', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$C$2:$C$${dEnd}`, vals: D.days.map(d => d.qr) }] }) }
     ] : [];
 
     // ---- ชีต 3: รายสินค้า
@@ -446,10 +441,9 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
 
     return [
       { name: SN1, rows: s1, widths: [30, 18, 34, 12], charts: charts1 },
-      { name: SN2, rows: s2, widths: [16, 8, 10, 14, 14, 16, 13], charts: charts2 },
+      { name: SN2, rows: s2, widths: [18, 16, 16, 20], charts: charts2 },
       { name: SN3, rows: s3, widths: [8, 46, 13, 10, 8, 15, 10], charts: charts3 },
-      { name: SN4, rows: s4, widths: [28, 15, 16, 10], charts: charts4 },
-      { name: SN5, rows: s5, widths: [14, 8, 15, 15, 15, 10], charts: charts5 }
+      { name: SN4, rows: s4, widths: [28, 15, 16, 10], charts: charts4 }
     ];
   }
 

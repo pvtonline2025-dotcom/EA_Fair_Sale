@@ -178,7 +178,7 @@
 </style></head><body>
 <div class="bar"><span>รายงานสรุปผู้บริหาร • ${esc(D.label)}</span><span><button class="g" onclick="window.opener && window.opener.eaExecReportExcel && window.opener.eaExecReportExcel()">⬇️ Excel พร้อมกราฟ</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
 <div class="sheet">
-  <div class="head"><div><h1>รายงานสรุปผลการขาย</h1><small>${esc(D.shop)} • ${esc(D.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
+  <div class="head"><div><h1>รายงานสรุปผลการขาย (สำหรับผู้บริหาร)</h1><small>${esc(D.shop)} • ${esc(D.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
 
   <div class="kpis">
     <div class="kpi"><span>ยอดขายสุทธิ</span><b>฿${money(D.total)}</b><em>${int(D.bills)} บิล • เฉลี่ย ฿${money(D.avg)}/บิล</em></div>
@@ -207,15 +207,15 @@
     </div>
   </div></div>
 
-  <div class="blk"><h2>3) สินค้าขายดี 10 อันดับ (ตามยอดเงิน)</h2>
+  <div class="blk pb"><h2>3) สินค้าขายดี 10 อันดับ (ตามยอดเงิน)</h2>
   <div class="chart">${top10.length ? barList(top10.map((p, i) => ({ label: `${i + 1}. ${p.name}`, v: p.total, qty: p.qty, unit: p.unit, color: i === 0 ? C.orange : C.blue })), { sub: x => `(${int(x.qty)} ${x.unit})` }) : '<p>ไม่มีข้อมูล</p>'}</div></div>
 
   ${D.categories.length > 1 ? `<div class="blk"><h2>4) ยอดขายตามหมวดหมู่</h2><div class="chart">${barList(D.categories.map((c, i) => ({ label: c.name, v: c.total, qty: c.qty, color: PAL[i % PAL.length] })), { sub: x => `(${int(x.qty)} หน่วย • ${pct(x.v, D.total)})` })}</div></div>` : ''}
 
-  <h2 class="pb">${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
+  <div class="blk"><h2>${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
   <table class="daytbl"><thead><tr><th>วันที่</th><th>ยอดขาย (บาท)</th></tr></thead>
   <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
-  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td>${money(D.total)}</td></tr></tfoot></table>
+  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td>${money(D.total)}</td></tr></tfoot></table></div>
 
   <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า (ทั้งหมด ${D.products.length} รายการ)</h2>
   <table><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>

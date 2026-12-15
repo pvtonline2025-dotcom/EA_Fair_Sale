@@ -1,5 +1,5 @@
 // EA Fair Sale - Service Worker with Background Sync & Offline Support
-const CACHE_NAME = 'ea-fair-sale-v148';
+const CACHE_NAME = 'ea-fair-sale-v149';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

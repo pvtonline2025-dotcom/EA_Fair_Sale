@@ -359,11 +359,9 @@
     let bal = 0;
     const rowsHtml = all.map((e, i) => {
       const k = kindOf(e), a = Number(e.amount || 0); bal = r2(bal + (k === 'in' ? a : -a));
-      return `<tr><td class="c">${i + 1}</td><td>${thD(e.expense_date)} ${esc(e.expense_time || '')}</td>
+      return `<tr><td class="c">${i + 1}</td><td style="white-space:nowrap">${thD(e.expense_date)}</td>
         <td>${esc(e.title)}${e.people ? ` (${e.people} คน × ${money(e.rate)})` : ''}${e.note ? `<br><small>${esc(e.note)}</small>` : ''}</td>
-        <td>${k === 'out' ? esc(cat(e.category).name) : k === 'in' ? 'รับเงินสำรอง' : 'คืนเงิน'}</td>
-        <td class="r">${k === 'in' ? money(a) : ''}</td><td class="r">${k !== 'in' ? money(a) : ''}</td><td class="r">${money(bal)}</td>
-        <td class="c">${k === 'out' ? (e.has_receipt ? '✓' : '<b>ไม่มี</b>') : ''}</td></tr>`;
+        <td class="r">${k === 'in' ? money(a) : ''}</td><td class="r">${k !== 'in' ? money(a) : ''}</td><td class="r">${money(bal)}</td></tr>`;
     }).join('');
     const html = `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>สรุปเงินสำรองจ่าย</title>
       <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700;800&display=swap" rel="stylesheet">
@@ -375,11 +373,11 @@
       .cat{margin:8px 0;font-size:10pt}.sig{display:grid;grid-template-columns:1fr 1fr;gap:20mm;margin-top:16mm;text-align:center}.sig div{border-top:1px dotted #000;padding-top:4px}
       @media print{.bar{display:none}.p{margin:0;padding:0}}</style></head><body>
       <div class="bar"><button onclick="print()" style="background:#10b981;color:#fff">🖨️ พิมพ์</button><button onclick="close()">ปิด</button></div>
-      <div class="p"><h1>สรุปเงินสำรองจ่าย (เคลียร์เงินทดรอง)</h1>
+      <div class="p"><h1>สรุปเงินสำรองจ่าย</h1>
       <div class="sub">เอิร์นนี่ แอดวานซ์${st()?.settings?.shopBranch ? ` • ${esc(st().settings.shopBranch)}` : ''} • พิมพ์ ${thD(today())}</div>
       <div class="k"><div><span>เบิกมา</span><b>${money(T.in)}</b></div><div><span>ใช้จ่าย</span><b>${money(T.out)}</b></div><div><span>คืนแล้ว</span><b>${money(T.ret)}</b></div><div><span>คงเหลือ</span><b>${money(T.left)}</b></div></div>
-      <div class="cat">${CATS.filter(c => T.byCat[c.id]).map(c => `${c.name} ${money(T.byCat[c.id])}`).join(' • ')}${T.noBill ? ` • <b>ไม่มีบิล ${T.noBill} รายการ</b>` : ''}</div>
-      <table><thead><tr><th>#</th><th>วันที่</th><th>รายการ</th><th>หมวด</th><th>รับ</th><th>จ่าย</th><th>คงเหลือ</th><th>บิล</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="8" class="c">ไม่มีรายการ</td></tr>'}</tbody></table>
+      <div class="cat">${CATS.filter(c => T.byCat[c.id]).map(c => `${c.name} ${money(T.byCat[c.id])}`).join(' • ')}</div>
+      <table><thead><tr><th>#</th><th>วันที่</th><th>รายการ</th><th>รับ</th><th>จ่าย</th><th>คงเหลือ</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="6" class="c">ไม่มีรายการ</td></tr>'}</tbody></table>
       <div class="sig"><div>ผู้เบิก / ผู้ใช้จ่าย</div><div>ผู้ตรวจสอบ / ผู้รับเคลียร์</div></div></div></body></html>`;
     const w = window.open('', '_blank');
     if (!w) { toast('เบราว์เซอร์บล็อกหน้าต่างใหม่'); return; }

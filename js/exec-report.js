@@ -24,80 +24,53 @@
   function buildData() {
     try { if (typeof initDashboardAllFilter === 'function') initDashboardAllFilter(); } catch (_) {}
     const range = getDashboardAllDateRange();
-    // ยอดตามบิลขายจริง (ไม่รวมคืนสินค้า / ค้างสลับ / ใบจอง) — ตรงกับประวัติบิลและหน้า Dashboard
-    const sales = getDashboardAllFilteredSales();
-    const ids = new Set(); sales.forEach(s => { ids.add(s.id); if (s.sale_no) ids.add(s.sale_no); });
-    const items = (state.saleItems || []).filter(i => ids.has(i.sale_id));
-
-    const total = sales.reduce((a, x) => a + Number(x.total_amount || 0), 0);
-    const bills = sales.length;
-    const units = items.reduce((a, x) => a + Number(x.qty || 0), 0);
-    const billDisc = sales.reduce((a, x) => a + Number(x.discount_amount || 0), 0);
-    let itemDisc = 0;
-    items.forEach(i => { const o = Number(i.original_price) || Number(i.unit_price) || 0, u = Number(i.unit_price) || 0; if (o > u) itemDisc += (o - u) * Number(i.qty || 0); });
-    const disc = billDisc + itemDisc;
-
-    let cash = 0, qr = 0, cashBills = 0, qrBills = 0, splitBills = 0;
-    const byDate = {}, byTerm = {};
-    sales.forEach(s => {
-      const p = pay(s); cash += p.cash; qr += p.qr;
-      if (p.cash > 0 && p.qr > 0) splitBills++; else if (p.qr > 0) qrBills++; else cashBills++;
-      const d = s.sale_date || '-';
-      const dd = byDate[d] || (byDate[d] = { date: d, bills: 0, total: 0, cash: 0, qr: 0, units: 0 });
-      dd.bills++; dd.total += Number(s.total_amount || 0); dd.cash += p.cash; dd.qr += p.qr;
-      const t = s.terminal_code || 'POS-01';
-      const tt = byTerm[t] || (byTerm[t] = { code: t, bills: 0, total: 0, cash: 0, qr: 0 });
-      tt.bills++; tt.total += Number(s.total_amount || 0); tt.cash += p.cash; tt.qr += p.qr;
-    });
-    const saleDate = new Map(); sales.forEach(s => { saleDate.set(s.id, s.sale_date || '-'); if (s.sale_no) saleDate.set(s.sale_no, s.sale_date || '-'); });
-    const prod = {}, cat = {};
-    items.forEach(i => {
-      const d = saleDate.get(i.sale_id); if (byDate[d]) byDate[d].units += Number(i.qty || 0);
-      const p = (typeof productById === 'function' ? productById(i.product_id) : null) || (state.products || []).find(x => x.product_name === i.product_name);
-      const line = Number(i.line_total || (Number(i.unit_price || 0) * Number(i.qty || 0)));
-      const key = p?.product_name || i.product_name || 'ไม่ระบุ';
-      const pr = prod[key] || (prod[key] = { name: key, code: p?.product_code || '', unit: p?.unit || i.unit || 'ชิ้น', qty: 0, total: 0 });
-      pr.qty += Number(i.qty || 0); pr.total += line;
-      const c = p?.category || 'สินค้าทั่วไป';
-      const cc = cat[c] || (cat[c] = { name: c, qty: 0, total: 0 });
-      cc.qty += Number(i.qty || 0); cc.total += line;
-    });
-    // ใบจองที่ลูกค้ามารับ/ปิดในวันนั้น (ไม่ได้เปิดบิล) → เป็นเงินที่ส่งของวันนั้นด้วย (เหมือนรายงาน A4)
-    let total2 = total, units2 = units, other = 0;
+    // ยอดขายรายวัน = ยอด "รวมทั้งหมด" ในรายงานสรุปยอดขายรายวัน (A4) ของวันนั้น
+    //   (รายการสินค้าในบิล + ใบจองที่ลูกค้ามารับ + เปลี่ยนสินค้า • ไม่รวมตารางคืนสินค้า)
+    const salesAll = getDashboardAllFilteredSales();
+    const dates = new Set(salesAll.map(s => s.sale_date).filter(Boolean));
     if (typeof window.eaReservationSaleRows === 'function' && range.start && range.end) {
       const d0 = new Date(range.start + 'T00:00:00'), d1 = new Date(range.end + 'T00:00:00');
       for (let d = new Date(d0), n = 0; d <= d1 && n < 400; d.setDate(d.getDate() + 1), n++) {
         const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        let rows = [];
-        try { rows = window.eaReservationSaleRows(iso) || []; } catch (_) { rows = []; }
-        rows.forEach(r => {
-          const amt = Number(r.amount || 0), q = Number(r.qty || 0);
-          other += amt; total2 += amt; units2 += q;
-          const dd = byDate[iso] || (byDate[iso] = { date: iso, bills: 0, total: 0, cash: 0, qr: 0, units: 0 });
-          dd.total += amt; dd.other = (dd.other || 0) + amt; dd.units += q;
-          const p = r.pid && typeof productById === 'function' ? productById(r.pid) : null;
-          const key = p?.product_name || r.name || 'ใบจอง';
-          const pr = prod[key] || (prod[key] = { name: key, code: p?.product_code || '', unit: p?.unit || r.unit || 'ชิ้น', qty: 0, total: 0 });
-          pr.qty += q; pr.total += amt;
-          const c = p?.category || 'สินค้าทั่วไป';
-          const cc = cat[c] || (cat[c] = { name: c, qty: 0, total: 0 });
-          cc.qty += q; cc.total += amt;
-        });
+        try { if ((window.eaReservationSaleRows(iso) || []).length) dates.add(iso); } catch (_) {}
       }
     }
-    const refunds = (window.eaRefundList ? window.eaRefundList() : []).filter(r => r.date >= range.start && r.date <= range.end);
-    const days = Object.values(byDate).sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    const products = Object.values(prod).sort((a, b) => b.total - a.total);
-    const categories = Object.values(cat).sort((a, b) => b.total - a.total);
-    const terminals = Object.values(byTerm).sort((a, b) => b.total - a.total);
+    const isDamaged = i => /ชำรุด/.test(String(i.price_note || '')) && !Number(i.line_total);
+    const prod = {}, cat = {};
+    let total = 0, units = 0, bills = 0, cash = 0, qr = 0, cashBills = 0, qrBills = 0, splitBills = 0, billDisc = 0, itemDisc = 0;
+    const days = [...dates].sort().map(iso => {
+      const x = window.eaDayReportData(iso);
+      const lines = x.items.filter(i => !i._refund);
+      const dayTotal = lines.reduce((a, i) => a + (Number(i.line_total ?? (Number(i.unit_price || 0) * Number(i.qty || 0))) || 0), 0);
+      total += dayTotal; bills += x.bills; billDisc += x.billDisc;
+      x.sales.forEach(s0 => { const p = pay(s0); cash += p.cash; qr += p.qr; if (p.cash > 0 && p.qr > 0) splitBills++; else if (p.qr > 0) qrBills++; else cashBills++; });
+      lines.forEach(i => {
+        if (isDamaged(i)) return;
+        const o = Number(i.original_price) || Number(i.unit_price) || 0, u = Number(i.unit_price) || 0;
+        if (o > u) itemDisc += (o - u) * Number(i.qty || 0);
+        const p = (i.product_id && typeof productById === 'function' ? productById(i.product_id) : null) || (state.products || []).find(z => z.product_name === i.product_name);
+        const line = Number(i.line_total ?? (Number(i.unit_price || 0) * Number(i.qty || 0))) || 0;
+        units += Number(i.qty || 0);
+        const key = p?.product_name || i.product_name || 'ไม่ระบุ';
+        const pr = prod[key] || (prod[key] = { name: key, code: p?.product_code || '', unit: p?.unit || i.unit || 'ชิ้น', qty: 0, total: 0 });
+        pr.qty += Number(i.qty || 0); pr.total += line;
+        const c = p?.category || 'สินค้าทั่วไป';
+        const cc = cat[c] || (cat[c] = { name: c, qty: 0, total: 0 });
+        cc.qty += Number(i.qty || 0); cc.total += line;
+      });
+      return { date: iso, total: dayTotal, bills: x.bills };
+    }).filter(d => d.total || d.bills);
+    const disc = billDisc + itemDisc;
+    const products = Object.values(prod).filter(p => p.qty || p.total).sort((a, b) => b.total - a.total);
+    const categories = Object.values(cat).filter(c => c.qty || c.total).sort((a, b) => b.total - a.total);
     const peak = days.reduce((m, d) => (!m || d.total > m.total ? d : m), null);
     const low = days.reduce((m, d) => (!m || d.total < m.total ? d : m), null);
     const label = range.start === range.end ? `วันที่ ${thDate(range.start)}` : `${thDate(range.start)} ถึง ${thDate(range.end)}`;
     return {
-      range, label, total: total2, gross: total2 + disc, disc, bills, avg: bills ? total / bills : 0, units: units2,
-      refundTotal: refunds.reduce((a, r) => a + r.amount, 0), refundN: refunds.length, other, swap: 0,
-      activeDays: days.length, dailyAvg: days.length ? total2 / days.length : 0,
-      cash, qr, cashBills, qrBills, splitBills, days, products, categories, terminals, peak, low,
+      range, label, total, gross: total + disc, disc, bills, avg: bills ? total / bills : 0, units,
+      refundTotal: 0, refundN: 0, other: 0, swap: 0,
+      activeDays: days.length, dailyAvg: days.length ? total / days.length : 0,
+      cash, qr, cashBills, qrBills, splitBills, days, products, categories, terminals: [], peak, low,
       shop: (state.settings && (state.settings.shopName || state.settings.storeName)) || 'EA Fair Sale'
     };
   }
@@ -221,7 +194,7 @@
   <div class="blk"><h2>1) ยอดขายรายวัน</h2>
   <div class="chart">${D.days.length ? colChart({ labels: dayLabels, series: [{ name: 'ยอดขาย', color: C.blue, values: D.days.map(d => d.total) }], avg: D.dailyAvg, highlightMax: true }) : '<p>ไม่มีข้อมูล</p>'}</div></div>
 
-  <div class="blk"><h2>2) ช่องทางชำระเงิน</h2>
+  <div class="blk"><h2>2) ช่องทางชำระเงิน (ตามบิลขาย)</h2>
   <div class="row2">
     <div>${donut([{ v: D.cash, color: C.green }, { v: D.qr, color: C.purple }], { center: `฿${kfmt(D.total)}` })}</div>
     <div>
@@ -230,7 +203,6 @@
         <div><i style="background:${C.purple}"></i> โอน / QR PromptPay <b>฿${money(D.qr)}</b> (${pct(D.qr, D.cash + D.qr)}) • ${D.qrBills} บิล</div>
         ${D.splitBills ? `<div><i style="background:#cbd5e1"></i> แบ่งจ่าย (สด + โอน) ${D.splitBills} บิล (รวมอยู่ในยอดด้านบนแล้ว)</div>` : ''}
       </div>
-      <div class="chart" style="margin-top:6px">${D.days.length ? colChart({ labels: dayLabels, series: [{ name: 'เงินสด', color: C.green, values: D.days.map(d => d.cash) }, { name: 'โอน/QR', color: C.purple, values: D.days.map(d => d.qr) }], stacked: true, w: 560, h: 200 }) : ''}</div>
     </div>
   </div></div>
 
@@ -240,16 +212,16 @@
   ${D.categories.length > 1 ? `<div class="blk"><h2>4) ยอดขายตามหมวดหมู่</h2><div class="chart">${barList(D.categories.map((c, i) => ({ label: c.name, v: c.total, qty: c.qty, color: PAL[i % PAL.length] })), { sub: x => `(${int(x.qty)} หน่วย • ${pct(x.v, D.total)})` })}</div></div>` : ''}
 
   <h2 class="pb">${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
-  <table><thead><tr><th>วันที่</th><th class="r">เงินสด</th><th class="r">โอน/QR</th>${D.other ? '<th class="r">ใบจอง (ลูกค้ามารับ)</th>' : ''}<th class="r">ยอดเงินที่ส่ง (รวม)</th></tr></thead>
-  <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td class="r">${money(d.cash)}</td><td class="r">${money(d.qr)}</td>${D.other ? `<td class="r">${d.other ? money(d.other) : '-'}</td>` : ''}<td class="r"><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
-  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td class="r">${money(D.cash)}</td><td class="r">${money(D.qr)}</td>${D.other ? `<td class="r">${money(D.other)}</td>` : ''}<td class="r">${money(D.total)}</td></tr></tfoot></table>
+  <table><thead><tr><th>วันที่</th><th class="r">ยอดขาย (บาท)</th></tr></thead>
+  <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td class="r"><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
+  <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td class="r">${money(D.total)}</td></tr></tfoot></table>
 
   <h2>${D.categories.length > 1 ? '6' : '5'}) ยอดขายรายสินค้า (ทั้งหมด ${D.products.length} รายการ)</h2>
   <table><thead><tr><th class="r">#</th><th>สินค้า</th><th class="r">จำนวน</th><th>หน่วย</th><th class="r">ยอดขาย</th><th class="r">สัดส่วน</th></tr></thead>
   <tbody>${D.products.map((p, i) => `<tr><td class="r">${i + 1}</td><td>${esc(p.name)}</td><td class="r">${int(p.qty)}</td><td>${esc(p.unit)}</td><td class="r">${money(p.total)}</td><td class="r">${pct(p.total, D.total)}</td></tr>`).join('')}</tbody>
   <tfoot><tr><td></td><td>รวม</td><td class="r">${int(D.units)}</td><td></td><td class="r">${money(D.products.reduce((a, p) => a + p.total, 0))}</td><td class="r">100%</td></tr></tfoot></table>
 
-  <div class="note">ยอดเงินที่ส่ง = บิลขาย${D.other ? ' + ใบจองที่ลูกค้ามารับ' : ''}${D.refundN ? ` (ยังไม่หักคืนสินค้า ${D.refundN} รายการ ฿${money(D.refundTotal)})` : ''} • ข้อมูลตามช่วงวันที่ที่เลือกในหน้า Dashboard • ไม่รวมบิลที่ยกเลิก • ยอดเงินสด/โอนแยกตามการชำระจริง (บิลแบ่งจ่ายแยกให้ทั้ง 2 ช่อง)</div>
+  <div class="note">ยอดขายรายวันตรงกับยอด "รวมทั้งหมด" ในรายงานสรุปยอดขายรายวันของแต่ละวัน • ข้อมูลตามช่วงวันที่ที่เลือกในหน้า Dashboard • ไม่รวมบิลที่ยกเลิก • ยอดเงินสด/โอนแยกตามการชำระจริง (บิลแบ่งจ่ายแยกให้ทั้ง 2 ช่อง)</div>
 </div></body></html>`;
     win.document.open(); win.document.write(html); win.document.close();
   }
@@ -428,16 +400,13 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
 
     // ---- ชีต 2: รายวัน
     const dn = D.days.length, dEnd = dn + 1;
-    const hasO = !!D.other, TC = hasO ? 'E' : 'D';
-    const s2 = [[T('วันที่', 1), T('เงินสด', 1), T('โอน/QR', 1), ...(hasO ? [T('ใบจอง (ลูกค้ามารับ)', 1)] : []), T('ยอดเงินที่ส่ง (รวม)', 1)],
-      ...D.days.map(d => [T(thDate(d.date)), N(d.cash), N(d.qr), ...(hasO ? [N(d.other || 0)] : []), N(d.total)]),
-      [T('รวม', 6), N(D.cash, 5), N(D.qr, 5), ...(hasO ? [N(D.other, 5)] : []), N(D.total, 5)]];
+    const s2 = [[T('วันที่', 1), T('ยอดขาย (บาท)', 1)],
+      ...D.days.map(d => [T(thDate(d.date)), N(d.total)]),
+      [T('รวม', 6), N(D.total, 5)]];
+    const TC = 'B';
     const cats2 = D.days.map(d => thDate(d.date));
     const charts2 = dn ? [
-      { anchor: { col: 6, row: 0, cols: 10, rows: 18 }, xml: barChartXml({ t: 'ยอดขายรายวัน (บาท)', series: [{ name: 'ยอดขาย', nameRef: `${q(SN2)}!$${TC}$1`, color: '#0EA5E9', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$${TC}$2:$${TC}$${dEnd}`, vals: D.days.map(d => d.total) }] }) },
-      { anchor: { col: 6, row: 19, cols: 10, rows: 18 }, xml: barChartXml({ t: 'เงินสด / โอน รายวัน (บาท)', stacked: true, labels: false, series: [
-        { name: 'เงินสด', nameRef: `${q(SN2)}!$B$1`, color: '#10B981', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$B$2:$B$${dEnd}`, vals: D.days.map(d => d.cash) },
-        { name: 'โอน/QR', nameRef: `${q(SN2)}!$C$1`, color: '#8B5CF6', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$C$2:$C$${dEnd}`, vals: D.days.map(d => d.qr) }] }) }
+      { anchor: { col: 3, row: 0, cols: 10, rows: 20 }, xml: barChartXml({ t: 'ยอดขายรายวัน (บาท)', series: [{ name: 'ยอดขาย', nameRef: `${q(SN2)}!$${TC}$1`, color: '#0EA5E9', catRef: `${q(SN2)}!$A$2:$A$${dEnd}`, cats: cats2, valRef: `${q(SN2)}!$${TC}$2:$${TC}$${dEnd}`, vals: D.days.map(d => d.total) }] }) },
     ] : [];
 
     // ---- ชีต 3: รายสินค้า
@@ -465,7 +434,7 @@ ${anchors.map((a, i) => `<xdr:twoCellAnchor editAs="oneCell"><xdr:from><xdr:col>
 
     return [
       { name: SN1, rows: s1, widths: [30, 18, 34, 12], charts: charts1 },
-      { name: SN2, rows: s2, widths: [18, 16, 16, ...(D.other ? [20] : []), 20], charts: charts2 },
+      { name: SN2, rows: s2, widths: [20, 20], charts: charts2 },
       { name: SN3, rows: s3, widths: [8, 46, 13, 10, 8, 15, 10], charts: charts3 },
       { name: SN4, rows: s4, widths: [28, 15, 16, 10], charts: charts4 }
     ];

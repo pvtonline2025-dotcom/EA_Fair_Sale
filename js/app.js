@@ -814,6 +814,32 @@ function refundTotals(dateISO){
 window.eaRefundList = refundList;
 window.eaRefundRows = refundRows;
 window.eaRefundTotals = refundTotals;
+// ยอดขายของ 1 วัน แบบเดียวกับรายงาน A4 / ส่งยอด (ใช้ในรายงานผู้บริหาร ให้ตัวเลขตรงกัน)
+//   ยอดขาย = บิลขาย + ใบจองที่ปิดวันนั้น + เงินค้างสลับที่ขายได้วันนั้น − คืนสินค้า
+function dayReportData(dateISO){
+  const daySales = (state.sales || []).filter(s => s.sale_date === dateISO);
+  const ids = new Set(daySales.map(s => s.id)); daySales.forEach(s => s.sale_no && ids.add(s.sale_no));
+  let items = (state.saleItems || []).filter(i => ids.has(i.sale_id));
+  let resvRows = [];
+  try { resvRows = window.eaReservationSaleRows?.(dateISO) || []; } catch(_){ resvRows = []; }
+  items = [...items, ...resvRows.map(r => ({ product_id: r.pid || null, product_name: r.name, qty: r.qty, unit_price: r.price, original_price: r.price, line_total: r.amount, unit: r.unit || "ชิ้น", price_note: r.note }))];
+  if (window.eaSwapTransformItems) items = window.eaSwapTransformItems(dateISO, items);
+  items = [...items, ...refundRows(dateISO)];
+  const resv = resvRows.reduce((a, r) => a + Number(r.amount || 0), 0);
+  const sw = window.eaSwapSettledOn ? window.eaSwapSettledOn(dateISO) : { total: 0, cash: 0, qr: 0 };
+  const rf = refundTotals(dateISO);
+  const billTotal = daySales.reduce((a, x) => a + (Number(x.total_amount) || 0), 0);
+  const cash = daySales.reduce((a, x) => a + salePay(x).cash, 0) + Number(sw.cash || 0) - rf.cash;
+  const qr = daySales.reduce((a, x) => a + salePay(x).qr, 0) + Number(sw.qr || 0) - rf.qr;
+  return {
+    date: dateISO, sales: daySales, items, bills: daySales.length,
+    total: billTotal + resv + Number(sw.total || 0) - rf.total,
+    cash, qr, other: resv, swap: Number(sw.total || 0), refund: rf.total, refundN: rf.n,
+    billDisc: daySales.reduce((a, x) => a + (Number(x.discount_amount) || 0), 0),
+    units: items.reduce((a, x) => a + (Number(x.qty) || 0), 0)
+  };
+}
+window.eaDayReportData = dayReportData;
 
 const rfState = { pid: "", date: "", pay: "cash" };
 function openRefundDialog(dateISO){

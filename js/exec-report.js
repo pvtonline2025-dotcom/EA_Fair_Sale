@@ -178,7 +178,7 @@
 </style></head><body>
 <div class="bar"><span>รายงานสรุปผู้บริหาร • ${esc(D.label)}</span><span><button class="g" onclick="window.opener && window.opener.eaExecReportExcel && window.opener.eaExecReportExcel()">⬇️ Excel พร้อมกราฟ</button> <button onclick="window.print()">🖨️ พิมพ์ / บันทึก PDF</button></span></div>
 <div class="sheet">
-  <div class="head"><div><h1>รายงานสรุปผลการขาย (สำหรับผู้บริหาร)</h1><small>${esc(D.shop)} • ${esc(D.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
+  <div class="head"><div><h1>รายงานสรุปผลการขาย</h1><small>${esc(D.shop)} • ${esc(D.label)}</small></div><div class="r">พิมพ์เมื่อ ${printed}</div></div>
 
   <div class="kpis">
     <div class="kpi"><span>ยอดขายสุทธิ</span><b>฿${money(D.total)}</b><em>${int(D.bills)} บิล • เฉลี่ย ฿${money(D.avg)}/บิล</em></div>

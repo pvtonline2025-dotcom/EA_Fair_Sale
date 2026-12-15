@@ -11405,8 +11405,8 @@ function renderDashboardAll(){
   // Payments
   const qrSales = filteredSales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = filteredSales.filter(x => !x.payment_method || x.payment_method === "cash");
-  const cashTotal = filteredSales.reduce((s, x) => s + salePay(x).cash, 0) - dashEx.refundCash;
-  const qrTotal = filteredSales.reduce((s, x) => s + salePay(x).qr, 0) - dashEx.refundQr;
+  const cashTotal = filteredSales.reduce((s, x) => s + salePay(x).cash, 0) + dashEx.resvCash - dashEx.refundCash;
+  const qrTotal = filteredSales.reduce((s, x) => s + salePay(x).qr, 0) + dashEx.resvQr - dashEx.refundQr;
 
   // Group by terminal
   const byTerminal = {};
@@ -11576,7 +11576,7 @@ function renderDashboardAll(){
       <div class="kpi purple">
         <div class="label">ยอด QR PromptPay สะสม</div>
         <div class="value">฿${money(qrTotal)}</div>
-        <div class="hint">${qrSales.length} บิล (${total > 0 ? ((qrTotal / total) * 100).toFixed(1) : 0}%)</div>
+        <div class="hint">${qrSales.length} บิล${dashEx.resvQr ? ` + ใบจอง ฿${money(dashEx.resvQr)}` : ""} (${total > 0 ? ((qrTotal / total) * 100).toFixed(1) : 0}%)</div>
       </div>
     </div>
 
@@ -11786,15 +11786,21 @@ function mountAllDaysSalesChart(containerId, customSales = null){
 
 // Dashboard: ใบจองที่ลูกค้ามารับ (+) และคืนสินค้า (−) ในช่วงวันที่ → ปรับยอดให้ตรงกับรายงานรายวัน
 function dashboardExtras(range){
-  const out = { byDate: {}, resv: 0, resvUnits: 0, refund: 0, refundUnits: 0, refundCash: 0, refundQr: 0 };
+  const out = { byDate: {}, resv: 0, resvUnits: 0, resvCash: 0, resvQr: 0, refund: 0, refundUnits: 0, refundCash: 0, refundQr: 0 };
   if(!range || !range.start || !range.end) return out;
-  const g = d => out.byDate[d] || (out.byDate[d] = { resv: 0, refund: 0, refundCash: 0, refundQr: 0 });
+  const g = d => out.byDate[d] || (out.byDate[d] = { resv: 0, resvCash: 0, resvQr: 0, refund: 0, refundCash: 0, refundQr: 0 });
+  // ใบจอง: ถ้าในรายการระบุว่าจ่ายเงินสด → เงินสด • ไม่ระบุ → โอน (ลูกค้าส่วนใหญ่โอนมัดจำ/ค่าสินค้า)
+  const isCash = r => /^(cash|เงินสด)$/i.test(String(r.pay || r.method || r.payment_method || r.pay_method || "").trim());
   if(typeof window.eaReservationSaleRows === "function"){
     const d0 = new Date(range.start + "T00:00:00"), d1 = new Date(range.end + "T00:00:00");
     for(let d = new Date(d0), n = 0; d <= d1 && n < 400; d.setDate(d.getDate() + 1), n++){
       const iso = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
       let rows = []; try { rows = window.eaReservationSaleRows(iso) || []; } catch(_){ rows = []; }
-      rows.forEach(r => { const a = Number(r.amount || 0); if(!a && !r.qty) return; g(iso).resv += a; out.resv += a; out.resvUnits += Number(r.qty || 0); });
+      rows.forEach(r => {
+        const a = Number(r.amount || 0); if(!a && !r.qty) return;
+        const x = g(iso); x.resv += a; out.resv += a; out.resvUnits += Number(r.qty || 0);
+        if(isCash(r)){ x.resvCash += a; out.resvCash += a; } else { x.resvQr += a; out.resvQr += a; }
+      });
     }
   }
   refundList().filter(r => r.date >= range.start && r.date <= range.end).forEach(r => {
@@ -11838,7 +11844,7 @@ function renderAllDaysSalesChart(containerId, metric = "revenue", customSales = 
     for(const [d, x] of Object.entries(ex.byDate)){
       if(!byDate[d]) byDate[d] = { date: d, bills: 0, total: 0, cash: 0, qr: 0, cashBills: 0, qrBills: 0 };
       byDate[d].total += x.resv - x.refund;
-      byDate[d].cash -= x.refundCash; byDate[d].qr -= x.refundQr;
+      byDate[d].cash += x.resvCash - x.refundCash; byDate[d].qr += x.resvQr - x.refundQr;
     }
   }
 

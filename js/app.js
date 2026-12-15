@@ -11381,13 +11381,15 @@ function renderDashboardAll(){
 
   setHeader("Dashboard สรุปภาพรวม & กราฟยอดขาย", `วิเคราะห์ผลประกอบการและสถิติการขาย (${dateRangeLabel})`);
 
-  const total = filteredSales.reduce((s,x) => s + Number(x.total_amount||0), 0);
+  // + ใบจองที่ลูกค้ามารับ − คืนสินค้า (ให้ตรงกับรายงานยอดขายรายวัน)
+  const dashEx = dashboardExtras(range);
+  const total = filteredSales.reduce((s,x) => s + Number(x.total_amount||0), 0) + dashEx.resv - dashEx.refund;
   const bills = filteredSales.length;
   const avg = bills ? total / bills : 0;
   const allBasket = getBasketAnalytics(filteredSales, filteredItems);
 
   // Total discounts & units across selected period
-  const totalUnits = filteredItems.reduce((s, x) => s + Number(x.qty || 0), 0);
+  const totalUnits = filteredItems.reduce((s, x) => s + Number(x.qty || 0), 0) + dashEx.resvUnits - dashEx.refundUnits;
   const billDiscounts = filteredSales.reduce((s, x) => s + Number(x.discount_amount || 0), 0);
   let itemDiscounts = 0;
   filteredItems.forEach(i => {
@@ -11403,8 +11405,8 @@ function renderDashboardAll(){
   // Payments
   const qrSales = filteredSales.filter(x => x.payment_method === "promptpay" || x.payment_method === "qr" || x.payment_method === "transfer");
   const cashSales = filteredSales.filter(x => !x.payment_method || x.payment_method === "cash");
-  const cashTotal = filteredSales.reduce((s, x) => s + salePay(x).cash, 0);
-  const qrTotal = filteredSales.reduce((s, x) => s + salePay(x).qr, 0);
+  const cashTotal = filteredSales.reduce((s, x) => s + salePay(x).cash, 0) - dashEx.refundCash;
+  const qrTotal = filteredSales.reduce((s, x) => s + salePay(x).qr, 0) - dashEx.refundQr;
 
   // Group by terminal
   const byTerminal = {};
@@ -11424,6 +11426,10 @@ function renderDashboardAll(){
     if(!byDate[d]) byDate[d] = { bills: 0, total: 0 };
     byDate[d].bills += 1;
     byDate[d].total += Number(sale.total_amount || 0);
+  }
+  for(const [d, x] of Object.entries(dashEx.byDate)){
+    if(!byDate[d]) byDate[d] = { bills: 0, total: 0 };
+    byDate[d].total += x.resv - x.refund;
   }
 
   const dateRows = Object.entries(byDate)
@@ -11540,6 +11546,7 @@ function renderDashboardAll(){
         <div class="label">ยอดขายสุทธิรวมทั้งงาน (Net)</div>
         <div class="value">฿${money(total)}</div>
         <div class="hint">${bills} บิล · เฉลี่ย ฿${money(avg)}/บิล</div>
+        ${dashEx.resv || dashEx.refund ? `<div class="hint" style="margin-top:3px;">${dashEx.resv ? `รวมใบจอง +฿${money(dashEx.resv)}` : ""}${dashEx.resv && dashEx.refund ? " · " : ""}${dashEx.refund ? `หักคืนสินค้า −฿${money(dashEx.refund)}` : ""}</div>` : ""}
       </div>
 
       <div class="kpi warning">
@@ -11777,6 +11784,26 @@ function mountAllDaysSalesChart(containerId, customSales = null){
   allDaysChartResizeObserver.observe(viewport);
 }
 
+// Dashboard: ใบจองที่ลูกค้ามารับ (+) และคืนสินค้า (−) ในช่วงวันที่ → ปรับยอดให้ตรงกับรายงานรายวัน
+function dashboardExtras(range){
+  const out = { byDate: {}, resv: 0, resvUnits: 0, refund: 0, refundUnits: 0, refundCash: 0, refundQr: 0 };
+  if(!range || !range.start || !range.end) return out;
+  const g = d => out.byDate[d] || (out.byDate[d] = { resv: 0, refund: 0, refundCash: 0, refundQr: 0 });
+  if(typeof window.eaReservationSaleRows === "function"){
+    const d0 = new Date(range.start + "T00:00:00"), d1 = new Date(range.end + "T00:00:00");
+    for(let d = new Date(d0), n = 0; d <= d1 && n < 400; d.setDate(d.getDate() + 1), n++){
+      const iso = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+      let rows = []; try { rows = window.eaReservationSaleRows(iso) || []; } catch(_){ rows = []; }
+      rows.forEach(r => { const a = Number(r.amount || 0); if(!a && !r.qty) return; g(iso).resv += a; out.resv += a; out.resvUnits += Number(r.qty || 0); });
+    }
+  }
+  refundList().filter(r => r.date >= range.start && r.date <= range.end).forEach(r => {
+    const x = g(r.date); x.refund += r.amount; out.refund += r.amount; out.refundUnits += r.qty;
+    if(r.pay === "cash"){ x.refundCash += r.amount; out.refundCash += r.amount; } else { x.refundQr += r.amount; out.refundQr += r.amount; }
+  });
+  return out;
+}
+
 function renderAllDaysSalesChart(containerId, metric = "revenue", customSales = null){
   const container = el(containerId);
   if (!container || typeof d3 === "undefined") return;
@@ -11804,6 +11831,15 @@ function renderAllDaysSalesChart(containerId, metric = "revenue", customSales = 
     { const pp = salePay(s);
       byDate[d].qr += pp.qr; byDate[d].cash += pp.cash;
       if(pp.qr > pp.cash) byDate[d].qrBills += 1; else byDate[d].cashBills += 1; }
+  }
+  // ใบจองที่ลูกค้ามารับ (+) / คืนสินค้า (−) ให้ตรงกับยอดรายงานรายวัน
+  if(!customSales){
+    const ex = dashboardExtras(getDashboardAllDateRange());
+    for(const [d, x] of Object.entries(ex.byDate)){
+      if(!byDate[d]) byDate[d] = { date: d, bills: 0, total: 0, cash: 0, qr: 0, cashBills: 0, qrBills: 0 };
+      byDate[d].total += x.resv - x.refund;
+      byDate[d].cash -= x.refundCash; byDate[d].qr -= x.refundQr;
+    }
   }
 
   const chartData = Object.values(byDate)

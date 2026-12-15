@@ -133,8 +133,8 @@
     const leg = series.length > 1 ? series.map((s, i) => `<rect x="${L + i * 110}" y="${h - 14}" width="10" height="10" fill="${s.color}"/><text x="${L + i * 110 + 14}" y="${h - 5}" font-size="10.5" fill="#334155">${esc(s.name)}</text>`).join('') : '';
     return `<svg viewBox="0 0 ${w} ${h}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Sarabun, Prompt, Tahoma, sans-serif"><line x1="${L}" y1="${T + ph}" x2="${w - R}" y2="${T + ph}" stroke="#94a3b8"/>${g}${leg}</svg>`;
   }
-  function barList(items, { w = 760, color = C.blue, valueFmt = v => '฿' + money(v), sub = null } = {}) {
-    const rowH = 24, L = 250, R = 200, h = items.length * rowH + 6, max = Math.max(...items.map(x => x.v), 1);
+  function barList(items, { w = 760, color = C.blue, valueFmt = v => '฿' + money(v), sub = null, rowH = 24 } = {}) {
+    const L = 250, R = 200, h = items.length * rowH + 6, max = Math.max(...items.map(x => x.v), 1);
     const g = items.map((x, i) => {
       const yy = 3 + i * rowH, bw = Math.max(2, (w - L - R) * x.v / max);
       return `<text x="${L - 8}" y="${yy + 16}" font-size="11" text-anchor="end" fill="#0f172a">${esc(String(x.label).length > 38 ? String(x.label).slice(0, 37) + '…' : x.label)}</text>
@@ -186,7 +186,7 @@
   .kpi.o { border-top-color: #f59e0b; } .kpi.g { border-top-color: #10b981; } .kpi.p { border-top-color: #8b5cf6; } .kpi.c { border-top-color: #06b6d4; }
   .hl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
   .hl div { background: #f8fafc; border: 1px solid #e2e8f0; padding: 6px 9px; font-size: 10.5px; } .hl b { font-size: 11.5px; }
-  .row2 { display: grid; grid-template-columns: 220px 1fr; gap: 16px; align-items: center; }
+  .row2 { display: grid; grid-template-columns: 160px 1fr; gap: 16px; align-items: center; }
   .legend div { display: flex; align-items: center; gap: 8px; margin: 5px 0; font-size: 11.5px; } .legend i { width: 12px; height: 12px; display: inline-block; }
   table { width: 100%; border-collapse: collapse; margin-top: 4px; } th, td { border: 1px solid #cbd5e1; padding: 3px 6px; }
   th { background: #0f172a; color: #fff; font-size: 10.5px; text-align: left; } .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -218,11 +218,11 @@
   </div>
 
   <div class="blk"><h2>1) ยอดขายรายวัน</h2>
-  <div class="chart">${D.days.length ? colChart({ labels: dayLabels, series: [{ name: 'ยอดขาย', color: C.blue, values: D.days.map(d => d.total) }], avg: D.dailyAvg, highlightMax: true }) : '<p>ไม่มีข้อมูล</p>'}</div></div>
+  <div class="chart">${D.days.length ? colChart({ labels: dayLabels, series: [{ name: 'ยอดขาย', color: C.blue, values: D.days.map(d => d.total) }], avg: D.dailyAvg, highlightMax: true, h: 215 }) : '<p>ไม่มีข้อมูล</p>'}</div></div>
 
   <div class="blk"><h2>2) ช่องทางชำระเงิน (ตามบิลขาย)</h2>
   <div class="row2">
-    <div>${donut([{ v: D.cash, color: C.green }, { v: D.qr, color: C.purple }], { center: `฿${kfmt(D.total)}` })}</div>
+    <div>${donut([{ v: D.cash, color: C.green }, { v: D.qr, color: C.purple }], { center: `฿${kfmt(D.total)}`, size: 140 })}</div>
     <div>
       <div class="legend">
         <div><i style="background:${C.green}"></i> เงินสด <b>฿${money(D.cash)}</b> (${pct(D.cash, D.cash + D.qr)}) • ${D.cashBills} บิล</div>
@@ -232,12 +232,12 @@
     </div>
   </div></div>
 
-  <div class="blk pb"><h2>3) สินค้าขายดี 10 อันดับ (ตามยอดเงิน)</h2>
-  <div class="chart">${top10.length ? barList(top10.map((p, i) => ({ label: `${i + 1}. ${p.name}`, v: p.total, qty: p.qty, unit: p.unit, color: i === 0 ? C.orange : C.blue })), { sub: x => `(${int(x.qty)} ${x.unit})` }) : '<p>ไม่มีข้อมูล</p>'}</div></div>
+  <div class="blk"><h2>3) สินค้าขายดี 10 อันดับ (ตามยอดเงิน)</h2>
+  <div class="chart">${top10.length ? barList(top10.map((p, i) => ({ label: `${i + 1}. ${p.name}`, v: p.total, qty: p.qty, unit: p.unit, color: i === 0 ? C.orange : C.blue })), { sub: x => `(${int(x.qty)} ${x.unit})`, rowH: 21 }) : '<p>ไม่มีข้อมูล</p>'}</div></div>
 
-  ${D.categories.length > 1 ? `<div class="blk"><h2>4) ยอดขายตามหมวดหมู่</h2><div class="chart">${barList(D.categories.map((c, i) => ({ label: c.name, v: c.total, qty: c.qty, color: PAL[i % PAL.length] })), { sub: x => `(${int(x.qty)} หน่วย • ${pct(x.v, D.total)})` })}</div></div>` : ''}
+  ${D.categories.length > 1 ? `<div class="blk pb"><h2>4) ยอดขายตามหมวดหมู่</h2><div class="chart">${barList(D.categories.map((c, i) => ({ label: c.name, v: c.total, qty: c.qty, color: PAL[i % PAL.length] })), { sub: x => `(${int(x.qty)} หน่วย • ${pct(x.v, D.total)})` })}</div></div>` : ''}
 
-  <div class="blk"><h2>${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
+  <div class="blk ${D.categories.length > 1 ? '' : 'pb'}"><h2>${D.categories.length > 1 ? '5' : '4'}) ตารางสรุปรายวัน</h2>
   <table class="daytbl"><thead><tr><th>วันที่</th><th>ยอดขาย (บาท)</th></tr></thead>
   <tbody>${D.days.map(d => `<tr class="${D.peak && d.date === D.peak.date ? 'pk' : ''}"><td>${thDate(d.date)}</td><td><b>${money(d.total)}</b></td></tr>`).join('')}</tbody>
   <tfoot><tr><td>รวม ${D.activeDays} วัน</td><td>${money(D.total)}</td></tr></tfoot></table></div>
